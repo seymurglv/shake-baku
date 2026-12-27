@@ -69,7 +69,7 @@ pub fn shore_fragment() -> str {
 in vec2 vAt;
 uniform vec3 uEye, uAhead, uRight, uUp, uBall;
 uniform mat4 uModel;
-uniform float uTime, uLight, uReveal, uFocus, uFire;
+uniform float uTime, uLight, uReveal, uFocus, uFire, uBreak;
 uniform vec3 uSheet;
 uniform sampler2D uWords, uTrack;
 out vec4 color;
@@ -132,11 +132,13 @@ vec3 far(vec3 d) {
 
 // What is written in the snow: how deep, and how high the rim. The sheet lies in front of the globe.
 vec2 sheet(vec2 p) { return vec2(p.x / uSheet.x + .5, (p.y - uSheet.y) / uSheet.z); }
+// How far the finger has come in the line at this height: it writes the first line, then the second.
+float finger(float y) { return uBreak > 0. ? uReveal * 2.1 - (y < uBreak ? 0. : 1.05) : uReveal; }
 vec2 written(vec2 p, float lod) {
   vec2 at = sheet(p);
   if (at.x < 0. || at.x > 1. || at.y < 0. || at.y > 1.) return vec2(0.);
   vec2 w = textureLod(uWords, at, lod).rg;
-  float shown = smoothstep(uReveal, uReveal - .05, at.x);
+  float shown = mix(smoothstep(.0, -.05, at.x - finger(0.)), smoothstep(.0, -.05, at.x - finger(1.)), smoothstep(uBreak - .06, uBreak + .04, at.y));
   return w * shown;
 }
 float carved(vec2 p, float lod) { vec2 w = written(p, lod); return .009 * max(w.y - w.x, 0.) - .060 * w.x; }
@@ -207,7 +209,7 @@ void main() {
       vec3 snow = vec3(.86, .90, .97);
       float groove = written(p.xz, 1.).x * wiped;
       light *= 1. - .15 * groove;
-      float head = exp(-pow((sheet(p.xz).x - uReveal + .03) * 26., 2.)) * smoothstep(1.04, .98, uReveal);
+      float head = exp(-pow((sheet(p.xz).x - finger(sheet(p.xz).y) + .03) * 26., 2.)) * smoothstep(1.04, .98, uReveal);
       light += FIRE * written(p.xz, 3.).y * wiped * .10 * uFire;
       light += mix(FIRE, vec3(1., .66, .30), groove * groove) * groove * (1.05 + .75 * uFocus + .40 * fall + 2.6 * head) * uFire;
       vec3 g = snow * light;

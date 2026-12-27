@@ -13,7 +13,7 @@ pub fn Globe.engrave(mut g: Globe) needs { Js, WebGl } {
 }
 
 /// Draws a line on a sheet that the snow reads: the groove of the finger in red, the snow that it pushes aside in green.
-fn Globe.write(g: Globe, line: str, faint: bool) needs { Js, WebGl } {
+fn Globe.write(mut g: Globe, line: str, faint: bool) needs { Js, WebGl } {
     let shape = scene.shape_of(g.page.aspect)
     let sheet = scene.page_of_snow(shape)
     let (wide, high) = (std.f32.round(sheet.x * 500.0), 512.0f32)
@@ -35,6 +35,7 @@ fn Globe.write(g: Globe, line: str, faint: bool) needs { Js, WebGl } {
     let caret = wide * 0.5 + if faint { -long * 0.5 - 40.0 } else { long * 0.5 + 24.0 }
     let low = high * 0.5 + size * if one { 0.24 } else { 0.66 }
     let lines: [(str, f32); 2] = [(first, if one { low } else { low - size * 0.86 }), (second, low)]
+    g.page.line_break = if one { 0.0 } else { (low - size * 0.78) / high }
     let base = if faint { lines[0].1 } else { low }
     // The blur of a shadow is the only soft pen that every browser has; the letters that throw it stay off the sheet.
     let layers: [(str, f64, f64); 2] = [("#0f0", 20.0, 26.0), ("#f00", 6.0, 3.0)]

@@ -51,6 +51,8 @@ pub struct Page {
     pointer: i32, holds: bool, tapped: bool,
     /// Whether the inscription is being written, whether its caret is lit.
     writing: bool, caret: bool,
+    /// Where the second line of the wish begins on its sheet, or 0 for one line.
+    line_break: f32,
     /// How wide the picture is for its height, and the button that asks for a wish.
     aspect: f32, write: u32,
     /// Moments, in milliseconds: the last frame, the last line about speed, and when the link button says its name again.

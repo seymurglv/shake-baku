@@ -102,6 +102,7 @@ pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
     g.gl.set("uFire", [fire])
     g.gl.set("uReveal", [g.reveal * 1.04])
     g.gl.set("uFocus", [if g.page.writing { 1.0 } else { 0.0 }])
+    g.gl.set("uBreak", [g.page.line_break])
     g.gl.point("uSheet", scene.page_of_snow(scene.shape_of(aspect)))
     g.gl.show("uWords", 0, g.words_map)
     g.gl.show("uTrack", 1, g.track_map)
