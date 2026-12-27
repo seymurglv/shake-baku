@@ -12,10 +12,10 @@ pub struct Pose {
 
 /// What the liquid feels while the glass moves around it.
 @repr(C)
-@derive(Copy, Default)
+@derive(Copy)
 pub struct Shove {
-    pub push: V3
-    pub spin: V3
+    pub push: math.Vec3
+    pub spin: math.Vec3
 }
 
 fn spring(at: f32, speed: f32, to: f32, stiff: f32, damp: f32, dt: f32) -> f32 { speed + ((to - at) * stiff - speed * damp) * dt }
@@ -59,28 +59,15 @@ pub fn Pose.knock(mut p: Pose, x: f32, y: f32) {
 }
 
 /// From the globe's own space to the room. A leaning globe stands on the edge of its foot.
-pub fn Pose.model(p: Pose) -> [f32; 16] {
-    let (sr, cr) = std.f32.sin_cos(p.roll)
-    let (sp, cp) = std.f32.sin_cos(p.pitch)
-    let (sy, cy) = std.f32.sin_cos(p.yaw)
-    let roll: [f32; 16] = [cr, sr, 0.0, 0.0, -sr, cr, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-    let pitch: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, cp, sp, 0.0, 0.0, -sp, cp, 0.0, 0.0, 0.0, 0.0, 1.0]
-    let yaw: [f32; 16] = [cy, 0.0, -sy, 0.0, 0.0, 1.0, 0.0, 0.0, sy, 0.0, cy, 0.0, 0.0, 0.0, 0.0, 1.0]
-    let m = mat_mul(roll, mat_mul(pitch, yaw))
-    let lift = 1.08 * (std.f32.abs(sr) + std.f32.abs(sp)) + TABLE * (1.0 - cr * cp)
-    m[12] = p.x
-    m[13] = p.y + lift
-    m
+pub fn Pose.model(p: Pose) -> math.Mat4 {
+    let lean = math.Mat3.from_rotation_z(p.roll).mul(math.Mat3.from_rotation_x(p.pitch))
+    let edge = std.f32.abs(std.f32.sin(p.roll)) + std.f32.abs(std.f32.sin(p.pitch))
+    let lift = 1.08 * edge + TABLE * (1.0 - std.f32.cos(p.roll) * std.f32.cos(p.pitch))
+    math.Mat4.from_mat3_translation(lean.mul(math.Mat3.from_rotation_y(p.yaw)), v3(p.x, p.y + lift, 0.0))
 }
 
 /// Takes a direction from the room into the globe's own space.
-pub fn unturn(m: [f32; 16], d: V3) -> V3 {
-    v3(
-        m[0] * d.x + m[1] * d.y + m[2] * d.z,
-        m[4] * d.x + m[5] * d.y + m[6] * d.z,
-        m[8] * d.x + m[9] * d.y + m[10] * d.z,
-    )
-}
+pub fn unturn(m: math.Mat4, d: math.Vec3) -> math.Vec3 { m.transpose().transform_vector3(d) }
 
 test "a released globe comes to rest on the table" {
     let p = Pose.default()

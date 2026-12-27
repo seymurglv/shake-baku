@@ -127,10 +127,10 @@ pub struct Force {
     /// The jolt and the turn of the glass.
     pub shove: Shove
     /// The wind Khazri: its direction times its strength.
-    pub wind: V3
+    pub wind: math.Vec3
     /// A finger or a pointer that passes in front: where, and how fast.
-    pub touch: V3
-    pub stroke: V3
+    pub touch: math.Vec3
+    pub stroke: math.Vec3
     pub time: f32
 }
 
@@ -225,7 +225,7 @@ fn slide(top: [f32], at: u64) -> i32 {
 /// Moves the flakes, four numbers each: place and size. They sink, follow the liquid, settle on roofs and take off
 /// again when the liquid pulls at them. Where they fall into the bay they leave a ring in `bay` and begin anew above.
 /// Answers how many are in the liquid.
-pub fn drift(mut flakes: [f32], field: [f32], top: [f32], mut piles: [f32], mut bay: [f32], down: V3, seed: u32, dt: f32) -> u32 {
+pub fn drift(mut flakes: [f32], field: [f32], top: [f32], mut piles: [f32], mut bay: [f32], down: math.Vec3, seed: u32, dt: f32) -> u32 {
     let flying: u32 = 0
     let i: u64 = 0
     let n = seed.wrapping_mul(7919)

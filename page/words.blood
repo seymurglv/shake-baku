@@ -1,0 +1,121 @@
+namespace page
+
+const INVITATION: str = "Write a wish here"
+
+/// The inscription as it may be shown. The field that takes the keys keeps what the visitor typed.
+fn Globe.wish(g: Globe) -> str needs { Js } { scene.greeting(js_line(g.page.field, "value")) }
+
+/// Writes the inscription on the stand.
+pub fn Globe.engrave(mut g: Globe) needs { Js, WebGl } {
+    let wish = g.wish()
+    let faint = wish.is_empty()
+    g.page.wide = g.write(if faint { INVITATION } else { wish }, faint)
+}
+
+/// Draws a line for the stand on a sheet: its body in red, its outline in green. Answers which part of the sheet it takes.
+fn Globe.write(g: Globe, line: str, faint: bool) -> f32 needs { Js, WebGl } {
+    let (wide, high) = (4096.0f32, 256.0f32)
+    let pen = g.page.pen
+    // A new size also wipes the sheet.
+    Js.put(g.page.paper, "width", wide.to_f64())
+    Js.put(g.page.paper, "height", high.to_f64())
+    Js.rect(pen, 0.0, 0.0, wide, high)
+    Js.write(pen, "fillStyle", if faint { "#500" } else { "#f00" })
+    Js.write(pen, "strokeStyle", if faint { "#050" } else { "#0f0" })
+    Js.put(pen, "lineWidth", 13.0)
+    Js.write(pen, "lineJoin", "round")
+    Js.write(pen, "globalCompositeOperation", "lighter")
+    Js.write(pen, "textAlign", "center")
+    let size: f32 = 208.0
+    size *= std.f32.min(1.0, wide * 0.92 / std.f32.max(1.0, width_of(pen, line, size)))
+    let long = width_of(pen, line, size)
+    let base = high * 0.5 + size * 0.30
+    Js.stroke_text(pen, line, wide * 0.5, base)
+    Js.fill_text(pen, line, wide * 0.5, base)
+    if g.page.caret {
+        let x = wide * 0.5 + if faint { -long * 0.5 - 36.0 } else { long * 0.5 + 12.0 }
+        Js.rect(pen, x, base - size * 0.68, 12.0, size * 0.86)
+    }
+    g.gl.copy_canvas(g.words_map, g.page.paper)
+    long / wide
+}
+
+/// Takes the font in this size and answers how long a line gets, in pixels.
+fn width_of(pen: u32, line: str, size: f32) -> f32 needs { Js } {
+    Js.write(pen, "font", "700 ${size}px \"Alegreya\", serif")
+    let measure = Js.measure(pen, line)
+    let long = Js.number(measure, "width").to_f32()
+    Js.drop(measure)
+    long
+}
+
+/// Lets the caret blink while somebody writes.
+pub fn Globe.blink(mut g: Globe, now: f64) needs { Js, WebGl } {
+    let lit = g.page.writing && (now % 1000.0 < 550.0 || js_is(g.page.less, "matches"))
+    if lit == g.page.caret { return }
+    g.page.caret = lit
+    g.engrave()
+}
+
+/// Takes the wish out of the address of the page.
+pub fn Globe.read_address(mut g: Globe) needs { Js, WebGl } {
+    let hash = js_address("hash")
+    let raw: [u8] = hash
+    Js.write(g.page.field, "value", scene.greeting(scene.from_address(if raw.len() > 0 { raw[1..raw.len()] } else { raw })))
+    g.engrave()
+}
+
+/// Puts the wish into the address, so that a link carries it.
+pub fn Globe.write_address(mut g: Globe) needs { Js, WebGl } {
+    let wish = g.wish()
+    let address = "#${scene.to_address(wish)}"
+    if wish.is_empty() { address = "${js_address("pathname")}${js_address("search")}" }
+    let history = Js.get(WINDOW, "history")
+    Js.replace(history, 0, "", address)
+    Js.drop(history)
+    g.engrave()
+}
+
+/// Copies the link. Where the browser has no clipboard, it offers to share the link.
+pub fn Globe.copy_link(mut g: Globe) needs { Js } {
+    let navigator = Js.get(WINDOW, "navigator")
+    let clipboard = Js.get(navigator, "clipboard")
+    Js.drop(navigator)
+    if clipboard == 0 {
+        g.share_link()
+        return
+    }
+    js_after(Js.copy(clipboard, js_address("href")), ON_COPIED, ON_NOT_COPIED)
+    Js.drop(clipboard)
+}
+
+pub fn Globe.share_link(mut g: Globe) needs { Js } {
+    let navigator = Js.get(WINDOW, "navigator")
+    let share = Js.get(navigator, "share")
+    if share == 0 {
+        g.say_on_link("Copy it from the address bar")
+    } else {
+        // An address has no quotes in it, so it may stand in JSON as it is.
+        let href = js_address("href")
+        js_after(Js.share(navigator, "{\"title\":\"Shake Baku\",\"url\":\"$href\"}"), ON_NOTHING, ON_NOTHING)
+        Js.drop(share)
+    }
+    Js.drop(navigator)
+}
+
+/// The button says what happened, and its own name again a little later.
+pub fn Globe.say_on_link(mut g: Globe, line: str) needs { Js } {
+    Js.write(g.page.link, "textContent", line)
+    g.page.link_until = Js.now(g.page.clock) + 1800.0
+}
+
+/// Tells once a second how many flakes there are and how long Blood needs to move everything.
+pub fn Globe.tell_speed(mut g: Globe, now: f64) needs { Js } {
+    if now - g.page.told < 1000.0 || g.page.steps == 0 { return }
+    let tenths = std.f64.round(g.page.spent / g.page.steps.to_f64() * 10.0).to_u32()
+    let flakes = scene.thousands(g.many.to_u32())
+    Js.write(g.page.speed, "textContent", "$flakes flakes, moved by Blood in ${tenths / 10}.${tenths % 10} ms")
+    g.page.told = now
+    g.page.spent = 0.0
+    g.page.steps = 0
+}

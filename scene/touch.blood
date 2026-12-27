@@ -1,0 +1,90 @@
+namespace scene
+
+/// Two fingers on the glass come closer to the city and look around.
+@repr(C)
+@derive(Copy)
+pub struct Fingers { id: [i32; 2] = [0, 0], x: [f32; 2] = [0.0, 0.0], y: [f32; 2] = [0.0, 0.0], pub down: u32 = 0 }
+
+/// What two fingers did: the place between them, how much closer they came as a power of two, and where they moved.
+@derive(Copy)
+pub struct Pinch { pub x: f32, pub y: f32, pub by: f32, pub x_by: f32, pub y_by: f32 }
+
+fn Fingers.find(f: Fingers, id: i32) -> Option<u64> {
+    for i in 0..std.num.min(f.down, 2).to_u64() {
+        if f.id[i] == id { return .Some(i) }
+    }
+    .None
+}
+
+/// A finger comes down at a place given in parts of the screen. A third one is counted, but not followed.
+pub fn Fingers.press(mut f: Fingers, id: i32, x: f32, y: f32) {
+    if f.down < 2 {
+        let i = f.down.to_u64()
+        f.id[i] = id
+        f.x[i] = x
+        f.y[i] = y
+    }
+    f.down += 1
+}
+
+pub fn Fingers.lift(mut f: Fingers, id: i32) {
+    if f.down == 0 { return }
+    if f.down == 2 && f.id[0] == id {
+        f.id[0] = f.id[1]
+        f.x[0] = f.x[1]
+        f.y[0] = f.y[1]
+    }
+    // With three fingers nobody knows which two stay, so all of them have to begin again.
+    f.down = if f.down > 2 { 0 } else { f.down - 1 }
+}
+
+/// Moves a finger and answers what the pair did. `aspect` is the width of the screen divided by its height.
+pub fn Fingers.slide(mut f: Fingers, id: i32, x: f32, y: f32, aspect: f32) -> Option<Pinch> {
+    let .Some(i) = f.find(id) else { return .None }
+    let (x0, y0, wide) = f.middle(aspect)
+    f.x[i] = x
+    f.y[i] = y
+    if f.down != 2 { return .None }
+    let (x1, y1, wider) = f.middle(aspect)
+    let by = if wide > 0.001 && wider > 0.001 { std.f32.log2(wider / wide) } else { 0.0 }
+    .Some(Pinch { x: x1, y: y1, by, x_by: x1 - x0, y_by: y1 - y0 })
+}
+
+fn Fingers.middle(f: Fingers, aspect: f32) -> (f32, f32, f32) {
+    let dx = (f.x[1] - f.x[0]) * aspect
+    let dy = f.y[1] - f.y[0]
+    ((f.x[0] + f.x[1]) * 0.5, (f.y[0] + f.y[1]) * 0.5, std.f32.sqrt(dx * dx + dy * dy))
+}
+
+test "two fingers that part by twice come closer by one step" {
+    let f = Fingers {}
+    f.press(7, 0.4, 0.5)
+    f.press(9, 0.6, 0.5)
+    let .Some(p) = f.slide(9, 0.8, 0.5, 1.5) else { assert false }
+    assert std.f32.abs(p.by - 1.0) < 0.001
+    assert std.f32.abs(p.x - 0.6) < 0.001
+    assert std.f32.abs(p.x_by - 0.1) < 0.001
+    assert p.y_by == 0.0
+}
+
+test "one finger is no pinch, and neither are strangers" {
+    let f = Fingers {}
+    f.press(1, 0.4, 0.5)
+    assert f.slide(1, 0.9, 0.5, 1.0).is_none()
+    f.press(2, 0.6, 0.5)
+    assert f.slide(5, 0.9, 0.5, 1.0).is_none()
+    f.lift(1)
+    assert f.down == 1
+    assert f.slide(2, 0.9, 0.5, 1.0).is_none()
+    f.lift(2)
+    f.lift(2)
+    assert f.down == 0
+}
+
+test "three fingers let go together" {
+    let f = Fingers {}
+    for i in 0..3u32 { f.press(i.to_i32(), 0.2, 0.2) }
+    assert f.slide(0, 0.9, 0.5, 1.0).is_none()
+    f.lift(1)
+    assert f.down == 0
+}

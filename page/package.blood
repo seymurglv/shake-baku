@@ -2,9 +2,9 @@
 Package {
     name: "page"
     version: "0.1.0"
-    deps: [Dep { name: "scene" }]
+    deps: [Dep { name: "scene" }, Dep { name: "math", source: .Blood }]
     ffi: Ffi {
-        symbols: ["globe_*", "gl_*"]
+        symbols: ["app_*", "js_*"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }
 }

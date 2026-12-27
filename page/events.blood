@@ -1,0 +1,274 @@
+namespace page
+
+// What can happen, by number.
+pub const ON_NOTHING: u32 = 0
+pub const ON_READY: u32 = 1
+const ON_FRAME: u32 = 2
+const ON_DOWN: u32 = 3
+const ON_MOVE: u32 = 4
+const ON_UP: u32 = 5
+const ON_CLICK: u32 = 6
+const ON_WHEEL: u32 = 7
+const ON_KEY: u32 = 8
+const ON_INPUT: u32 = 9
+const ON_FOCUS: u32 = 10
+const ON_BLUR: u32 = 11
+const ON_WORDS_KEY: u32 = 12
+const ON_ADDRESS: u32 = 13
+const ON_LINK: u32 = 14
+pub const ON_COPIED: u32 = 15
+pub const ON_NOT_COPIED: u32 = 16
+const ON_FILM: u32 = 17
+const ON_FEEL: u32 = 18
+const ON_ALLOWED: u32 = 19
+const ON_MOTION: u32 = 20
+const ON_LOST: u32 = 21
+const ON_RESTORED: u32 = 22
+
+/// Asks the browser to tell about everything that the globe answers to.
+pub fn Globe.listen(mut g: Globe) needs { Js } {
+    let p = g.page
+    let canvas: [(str, u32); 9] = [
+        ("pointerdown", ON_DOWN), ("pointermove", ON_MOVE), ("pointerup", ON_UP), ("pointercancel", ON_UP), ("click", ON_CLICK),
+        ("wheel", ON_WHEEL), ("keydown", ON_KEY), ("webglcontextlost", ON_LOST), ("webglcontextrestored", ON_RESTORED),
+    ]
+    for (event, code) in canvas { Js.listen(p.canvas, event, code) }
+    let field: [(str, u32); 4] = [("input", ON_INPUT), ("focus", ON_FOCUS), ("blur", ON_BLUR), ("keydown", ON_WORDS_KEY)]
+    for (event, code) in field { Js.listen(p.field, event, code) }
+    Js.listen(WINDOW, "hashchange", ON_ADDRESS)
+    Js.listen(p.link, "click", ON_LINK)
+    Js.listen(p.film, "click", ON_FILM)
+    // The phone itself is a hand too. iPhones ask for permission, and only after a tap.
+    let sensor = Js.get(WINDOW, "DeviceMotionEvent")
+    if sensor == 0 || !js_is(Js.media(WINDOW, "(pointer: coarse)"), "matches") { return }
+    Js.listen(WINDOW, "devicemotion", ON_MOTION)
+    Js.listen(p.feel, "click", ON_FEEL)
+    if Js.get(sensor, "requestPermission") != 0 { Js.put(p.feel, "hidden", 0.0) }
+}
+
+/// Answers one event. `thing` is the event itself, `value` the time of a frame.
+pub fn Globe.happen(mut g: Globe, code: u32, thing: u32, value: f64) needs { Js, WebGl } {
+    match code {
+        ON_FRAME => g.next(value),
+        ON_MOVE => g.on_move(thing),
+        ON_DOWN => g.on_down(thing),
+        ON_UP => g.on_up(thing),
+        ON_CLICK => if g.page.tapped { Js.focus(g.page.field, "{\"preventScroll\":true}") },
+        ON_WHEEL => g.on_wheel(thing),
+        ON_KEY => g.on_key(thing),
+        ON_MOTION => g.on_motion(thing),
+        ON_INPUT => g.write_address(),
+        ON_FOCUS => {
+            g.page.writing = true
+            g.engrave()
+        },
+        ON_BLUR => {
+            g.page.writing = false
+            g.page.caret = false
+            Js.write(g.page.field, "value", g.wish())
+            g.engrave()
+        },
+        ON_WORDS_KEY => {
+            let key = js_line(thing, "key")
+            if key == "Enter" || key == "Escape" { g.focus() }
+        },
+        ON_ADDRESS => g.read_address(),
+        ON_LINK => g.copy_link(),
+        ON_COPIED => g.say_on_link("Link copied"),
+        ON_NOT_COPIED => g.share_link(),
+        ON_FILM => {
+            g.play(g.film < 0.0)
+            g.known()
+            g.focus()
+        },
+        ON_FEEL => js_after(Js.ask(Js.get(WINDOW, "DeviceMotionEvent")), ON_ALLOWED, ON_ALLOWED),
+        // A listener from before the permission may stay deaf; the same one twice is only one.
+        ON_ALLOWED => {
+            Js.listen(WINDOW, "devicemotion", ON_MOTION)
+            Js.put(g.page.feel, "hidden", 1.0)
+        },
+        ON_LOST => Js.prevent(thing),
+        ON_RESTORED => Js.reload(Js.get(WINDOW, "location")),
+        ON_READY => g.appear(),
+        _ => {},
+    }
+}
+
+fn Globe.appear(mut g: Globe) needs { Js, WebGl } {
+    g.read_address()
+    let _ = Js.toggle(g.page.classes, "ready", true)
+    // `?still` leaves the time to somebody else, such as the program that films.
+    let search = js_address("search")
+    if scene.asked(search, "still").is_none() { let _ = Js.next_frame(WINDOW, ON_FRAME) }
+}
+
+/// One frame of the page: time passes, and the globe is drawn.
+fn Globe.next(mut g: Globe, now: f64) needs { Js, WebGl } {
+    let _ = Js.next_frame(WINDOW, ON_FRAME)
+    if g.gl.is_lost() { return }
+    let between = if g.page.before > 0.0 { ((now - g.page.before) / 1000.0).to_f32() } else { 0.0 }
+    g.page.before = now
+    g.keep_pace(between)
+    let _ = Js.toggle(g.page.classes, "filmed", g.film >= 0.0)
+    let start = Js.now(g.page.clock)
+    g.step(std.f32.min(between, 1.0 / 30.0), js_is(g.page.less, "matches"))
+    g.page.spent += Js.now(g.page.clock) - start
+    g.page.steps += 1
+    g.blink(now)
+    g.draw()
+    g.tell_speed(now)
+    if g.page.link_until > 0.0 && now > g.page.link_until {
+        g.page.link_until = 0.0
+        Js.write(g.page.link, "textContent", "Copy link")
+    }
+}
+
+/// Takes the hint away: the visitor knows what to do.
+fn Globe.known(mut g: Globe) needs { Js } { let _ = Js.toggle(g.page.classes, "known", true) }
+
+fn Globe.focus(g: Globe) needs { Js } { Js.focus(g.page.canvas, "{\"preventScroll\":true}") }
+
+/// Where an event is, in parts of the canvas from 0 to 1, and how wide the canvas is for its height.
+fn Globe.spot(g: Globe, event: u32) -> (f32, f32, f32) needs { Js } {
+    let width = Js.number(g.page.canvas, "clientWidth")
+    let height = Js.number(g.page.canvas, "clientHeight")
+    if width < 1.0 || height < 1.0 { return (0.5, 0.5, 1.0) }
+    ((Js.number(event, "clientX") / width).to_f32(), (Js.number(event, "clientY") / height).to_f32(), (width / height).to_f32())
+}
+
+fn pointer_of(event: u32) -> i32 needs { Js } { Js.number(event, "pointerId").to_i32() }
+
+fn is_finger(event: u32) -> bool needs { Js } { js_line(event, "pointerType") == "touch" }
+
+fn Globe.cursor(g: Globe, name: str) needs { Js } { Js.write(g.page.cursor, "cursor", name) }
+
+fn Globe.on_down(mut g: Globe, event: u32) needs { Js } {
+    let (x, y, aspect) = g.spot(event)
+    let id = pointer_of(event)
+    if is_finger(event) {
+        g.fingers.press(id, x, y)
+        if g.fingers.down > 1 { return }
+    }
+    if g.page.holds || Js.number(event, "button") != 0.0 { return }
+    g.page.tapped = false
+    if g.film >= 0.0 { g.play(false) }
+    let (px, py) = g.hand.aim(x, y, aspect)
+    if g.hand.press(px, py) == 0 { return }
+    g.page.holds = true
+    g.page.pointer = id
+    Js.capture(g.page.canvas, id)
+    g.cursor("grabbing")
+}
+
+fn Globe.on_move(mut g: Globe, event: u32) needs { Js } {
+    let (x, y, aspect) = g.spot(event)
+    let id = pointer_of(event)
+    if is_finger(event) {
+        if g.fingers.slide(id, x, y, aspect) is .Some(p) {
+            // The second finger lets go of the globe.
+            if g.page.holds { let _ = g.hand.release() }
+            g.page.holds = false
+            g.page.tapped = false
+            g.come(p.x, p.y, p.by)
+            g.hand.view.pan(p.x_by, p.y_by)
+        }
+        if g.fingers.down > 1 { return }
+    }
+    if g.page.holds && id != g.page.pointer { return }
+    // A fast pointer moves several times between two frames.
+    let steps = Js.coalesced(event)
+    for i in 0..Js.number(steps, "length").to_u32() {
+        let one = Js.at(steps, i)
+        let (x, y, _) = g.spot(one)
+        Js.drop(one)
+        g.follow(x, y, aspect)
+    }
+    Js.drop(steps)
+    g.follow(x, y, aspect)
+    if g.page.holds { return }
+    let (px, py) = g.hand.aim(x, y, aspect)
+    g.cursor(if g.hand.over(px, py) != 0 { "grab" } else { "" })
+}
+
+fn Globe.follow(mut g: Globe, x: f32, y: f32, aspect: f32) {
+    let (px, py) = g.hand.aim(x, y, aspect)
+    g.hand.follow(px, py)
+}
+
+fn Globe.on_up(mut g: Globe, event: u32) needs { Js } {
+    let id = pointer_of(event)
+    if is_finger(event) {
+        let pair = g.fingers.down > 1
+        g.fingers.lift(id)
+        if pair { return }
+    }
+    if !g.page.holds || id != g.page.pointer { return }
+    g.page.holds = false
+    g.cursor("")
+    g.page.tapped = g.hand.release() == 2
+    if !g.page.tapped { g.known() }
+}
+
+/// Comes closer to a place of the screen, or steps back.
+fn Globe.come(mut g: Globe, x: f32, y: f32, by: f32) needs { Js } {
+    g.hand.view.zoom(x, y, by)
+    let _ = Js.toggle(g.page.classes, "near", g.hand.view.is_near())
+}
+
+fn Globe.on_wheel(mut g: Globe, event: u32) needs { Js } {
+    Js.prevent(event)
+    let (x, y, _) = g.spot(event)
+    // Some mice count in lines. A pinch on a touchpad comes as a wheel with Ctrl.
+    let line = if Js.number(event, "deltaMode") == 0.0 { 1.0 } else { 16.0f64 }
+    let power = if js_is(event, "ctrlKey") { 0.012 } else { 0.0028f64 }
+    g.come(x, y, std.f64.clamp(-Js.number(event, "deltaY") * line * power, -9.0, 9.0).to_f32())
+}
+
+fn Globe.on_key(mut g: Globe, event: u32) needs { Js } {
+    let key = js_line(event, "key")
+    if g.film >= 0.0 {
+        if !js_is(event, "metaKey") && !js_is(event, "ctrlKey") { g.play(false) }
+    } else if key == "f" {
+        g.play(true)
+    }
+    let way: Option<(f32, f32)> = match key {
+        "ArrowLeft" => .Some((-1.0, 0.0)),
+        "ArrowRight" => .Some((1.0, 0.0)),
+        "ArrowUp" => .Some((0.0, 1.0)),
+        "ArrowDown" => .Some((0.0, -1.0)),
+        _ => .None,
+    }
+    if way is .Some((x, y)) {
+        if js_is(event, "shiftKey") { g.hand.blow(x, -y, 1.4) } else { g.hand.pose.knock(x * 3.5, std.f32.abs(y) * 3.5) }
+    } else {
+        match key {
+            " " => if !js_is(event, "repeat") { g.knocks = 6 },
+            "+" | "=" => g.come(0.5, 0.5, 0.5),
+            "-" => g.come(0.5, 0.5, -0.5),
+            "Escape" | "0" => g.come(0.5, 0.5, -9.0),
+            _ => return,
+        }
+    }
+    Js.prevent(event)
+    g.known()
+}
+
+/// The phone was moved: the globe gets the same knock, whichever way the phone is held.
+fn Globe.on_motion(mut g: Globe, event: u32) needs { Js } {
+    let push = Js.get(event, "acceleration")
+    if push == 0 { return }
+    let x = Js.number(push, "x").to_f32()
+    let y = Js.number(push, "y").to_f32()
+    Js.drop(push)
+    if x == 0.0 && y == 0.0 { return }
+    Js.put(g.page.feel, "hidden", 1.0)
+    if x * x + y * y < 6.25 { return }
+    let screen = Js.get(WINDOW, "screen")
+    let turned = Js.get(screen, "orientation")
+    let (sin, cos) = std.f32.sin_cos(if turned == 0 { 0.0 } else { Js.number(turned, "angle").to_f32() * std.f32.PI / 180.0 })
+    Js.drop(turned)
+    Js.drop(screen)
+    let k = std.f32.clamp(Js.number(event, "interval").to_f32() / 1000.0, 0.005, 0.05) * -0.6
+    g.hand.pose.knock((x * cos + y * sin) * k, (y * cos - x * sin) * k)
+    g.known()
+}

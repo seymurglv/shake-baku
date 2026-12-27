@@ -6,10 +6,10 @@ pub const FILM_LONG: f32 = 22.0
 
 /// What the camera sees at one moment.
 @repr(C)
-@derive(Copy, Default)
+@derive(Copy)
 pub struct Shot {
-    pub eye: V3
-    pub target: V3
+    pub eye: math.Vec3
+    pub target: math.Vec3
     /// Half of the height that is seen, at distance one.
     pub half: f32
     /// How far the city is out of focus, from 0 to 1.
@@ -18,30 +18,30 @@ pub struct Shot {
     pub light: f32
 }
 
-const KEYS: [(f32, V3, V3, f32); 16] = [
+const KEYS: [(f32, math.Vec3, math.Vec3, f32); 16] = [
     // A ruby close by, the letters, and away.
-    (0.0, V3 { x: -0.30, y: -0.40, z: 1.60 }, V3 { x: -0.012, y: -0.622, z: 0.97 }, 0.080),
-    (1.3, V3 { x: 0.02, y: -0.50, z: 1.66 }, V3 { x: 0.010, y: -0.632, z: 0.97 }, 0.092),
-    (2.1, V3 { x: 0.42, y: -0.42, z: 2.20 }, V3 { x: 0.030, y: -0.80, z: 0.95 }, 0.190),
-    (2.9, V3 { x: 0.78, y: 0.20, z: 3.90 }, V3 { x: 0.0, y: -0.42, z: 0.20 }, 0.265),
+    (0.0, math.Vec3 { x: -0.30, y: -0.40, z: 1.60 }, math.Vec3 { x: -0.012, y: -0.622, z: 0.97 }, 0.080),
+    (1.3, math.Vec3 { x: 0.02, y: -0.50, z: 1.66 }, math.Vec3 { x: 0.010, y: -0.632, z: 0.97 }, 0.092),
+    (2.1, math.Vec3 { x: 0.42, y: -0.42, z: 2.20 }, math.Vec3 { x: 0.030, y: -0.80, z: 0.95 }, 0.190),
+    (2.9, math.Vec3 { x: 0.78, y: 0.20, z: 3.90 }, math.Vec3 { x: 0.0, y: -0.42, z: 0.20 }, 0.265),
     // The whole globe, half a step around it.
-    (3.8, V3 { x: 0.75, y: 0.62, z: 4.90 }, V3 { x: 0.0, y: -0.24, z: 0.0 }, 0.292),
-    (5.2, V3 { x: 0.05, y: 0.92, z: 5.00 }, V3 { x: 0.0, y: -0.18, z: 0.0 }, 0.305),
+    (3.8, math.Vec3 { x: 0.75, y: 0.62, z: 4.90 }, math.Vec3 { x: 0.0, y: -0.24, z: 0.0 }, 0.292),
+    (5.2, math.Vec3 { x: 0.05, y: 0.92, z: 5.00 }, math.Vec3 { x: 0.0, y: -0.18, z: 0.0 }, 0.305),
     // It is shaken.
-    (7.4, V3 { x: -0.25, y: 0.70, z: 4.55 }, V3 { x: 0.0, y: -0.20, z: 0.0 }, 0.290),
+    (7.4, math.Vec3 { x: -0.25, y: 0.70, z: 4.55 }, math.Vec3 { x: 0.0, y: -0.20, z: 0.0 }, 0.290),
     // Down to the bay, along the boulevard, to the Maiden Tower and the tree.
-    (9.0, V3 { x: -0.42, y: 0.08, z: 2.55 }, V3 { x: -0.10, y: -0.33, z: 0.24 }, 0.205),
-    (10.6, V3 { x: -0.10, y: -0.02, z: 1.95 }, V3 { x: 0.02, y: -0.345, z: 0.20 }, 0.165),
-    (12.0, V3 { x: 0.30, y: 0.02, z: 1.98 }, V3 { x: 0.06, y: -0.31, z: 0.10 }, 0.185),
+    (9.0, math.Vec3 { x: -0.42, y: 0.08, z: 2.55 }, math.Vec3 { x: -0.10, y: -0.33, z: 0.24 }, 0.205),
+    (10.6, math.Vec3 { x: -0.10, y: -0.02, z: 1.95 }, math.Vec3 { x: 0.02, y: -0.345, z: 0.20 }, 0.165),
+    (12.0, math.Vec3 { x: 0.30, y: 0.02, z: 1.98 }, math.Vec3 { x: 0.06, y: -0.31, z: 0.10 }, 0.185),
     // The Flame Towers.
-    (13.4, V3 { x: 0.18, y: 0.10, z: 2.55 }, V3 { x: -0.10, y: -0.08, z: -0.20 }, 0.250),
-    (15.6, V3 { x: -0.22, y: 0.20, z: 2.75 }, V3 { x: -0.12, y: -0.03, z: -0.20 }, 0.265),
+    (13.4, math.Vec3 { x: 0.18, y: 0.10, z: 2.55 }, math.Vec3 { x: -0.10, y: -0.08, z: -0.20 }, 0.250),
+    (15.6, math.Vec3 { x: -0.22, y: 0.20, z: 2.75 }, math.Vec3 { x: -0.12, y: -0.03, z: -0.20 }, 0.265),
     // The greeting.
-    (17.0, V3 { x: -0.75, y: -0.30, z: 3.50 }, V3 { x: -0.02, y: -0.90, z: 0.90 }, 0.262),
-    (18.6, V3 { x: 0.50, y: -0.38, z: 3.55 }, V3 { x: 0.02, y: -0.91, z: 0.90 }, 0.262),
+    (17.0, math.Vec3 { x: -0.75, y: -0.30, z: 3.50 }, math.Vec3 { x: -0.02, y: -0.90, z: 0.90 }, 0.262),
+    (18.6, math.Vec3 { x: 0.50, y: -0.38, z: 3.55 }, math.Vec3 { x: 0.02, y: -0.91, z: 0.90 }, 0.262),
     // The last frame is where the page itself stands.
-    (20.6, V3 { x: 0.0, y: 1.02, z: 5.0 }, V3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
-    (22.0, V3 { x: 0.0, y: 1.02, z: 5.0 }, V3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
+    (20.6, math.Vec3 { x: 0.0, y: 1.02, z: 5.0 }, math.Vec3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
+    (22.0, math.Vec3 { x: 0.0, y: 1.02, z: 5.0 }, math.Vec3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
 ]
 
 /// A smooth way through four numbers, of which the middle two are at 0 and 1 and `before`, `after` say when the others are.
@@ -53,7 +53,7 @@ fn curve(a: f32, b: f32, c: f32, d: f32, before: f32, after: f32, t: f32) -> f32
     (2.0 * t3 - 3.0 * t2 + 1.0) * b + (t3 - 2.0 * t2 + t) * go + (3.0 * t2 - 2.0 * t3) * c + (t3 - t2) * come
 }
 
-fn curve3(a: V3, b: V3, c: V3, d: V3, before: f32, after: f32, t: f32) -> V3 {
+fn curve3(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, before: f32, after: f32, t: f32) -> math.Vec3 {
     v3(curve(a.x, b.x, c.x, d.x, before, after, t), curve(a.y, b.y, c.y, d.y, before, after, t), curve(a.z, b.z, c.z, d.z, before, after, t))
 }
 

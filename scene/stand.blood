@@ -31,7 +31,7 @@ const FOOT: [(f32, f32); 9] = [
     (TABLE, 1.108), (-1.165, 1.120), (-1.140, 1.122), (-1.128, 1.112), (-1.122, 1.098), (-1.110, 1.066), (-1.098, 1.050), (-1.085, 1.040), (-1.075, 1.022),
 ]
 
-fn circle(r: f32, y: f32, u: f32) -> V3 {
+fn circle(r: f32, y: f32, u: f32) -> math.Vec3 {
     let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
     v3(c * r, y, s * r)
 }
@@ -44,13 +44,13 @@ fn collar(v: f32) -> (f32, f32) {
 /// A place where something is set: the point and the ways to its side, up and out.
 @derive(Copy)
 struct Seat {
-    at: V3
-    side: V3
-    up: V3
-    out: V3
+    at: math.Vec3
+    side: math.Vec3
+    up: math.Vec3
+    out: math.Vec3
 }
 
-fn Seat.to(s: Seat, x: f32, y: f32, z: f32) -> V3 { s.at.add(s.side.scale(x)).add(s.up.scale(y)).add(s.out.scale(z)) }
+fn Seat.to(s: Seat, x: f32, y: f32, z: f32) -> math.Vec3 { s.at.add(s.side.scale(x)).add(s.up.scale(y)).add(s.out.scale(z)) }
 
 /// A seat on the stand at `turn`, counted from the front to the right, that leans back by `lean`.
 fn seat(turn: f32, y: f32, r: f32, lean: f32) -> Seat {
@@ -67,10 +67,10 @@ fn on_collar(turn: f32, v: f32) -> Seat {
 }
 
 /// A flat facet. Its surface coordinates are its place in the stone, from -1 to 1.
-fn facet(mut m: Mesh, s: Seat, w: f32, h: f32, corners: [V3; 3], paint: Paint) {
-    let p: [V3; 3] = [s.at, s.at, s.at]
+fn facet(mut m: Mesh, s: Seat, w: f32, h: f32, corners: [math.Vec3; 3], paint: Paint) {
+    let p: [math.Vec3; 3] = [s.at, s.at, s.at]
     for i in 0..3u64 { p[i] = s.to(corners[i].x * w, corners[i].y * h, corners[i].z * w) }
-    let n = p[1].sub(p[0]).cross(p[2].sub(p[0])).unit()
+    let n = p[1].sub(p[0]).cross(p[2].sub(p[0])).normalize_or_zero()
     if n.dot(s.out) < 0.0 { n = n.scale(-1.0) }
     let base = m.count()
     for i in 0..3u64 { m.vertex(p[i], n, paint, corners[i].x, corners[i].y) }
@@ -78,12 +78,12 @@ fn facet(mut m: Mesh, s: Seat, w: f32, h: f32, corners: [V3; 3], paint: Paint) {
 }
 
 /// Corner number `k` of a ring with that many sides, at the height `z`.
-fn corner(sides: f32, k: f32, r: f32, z: f32) -> V3 {
+fn corner(sides: f32, k: f32, r: f32, z: f32) -> math.Vec3 {
     let (b, a) = std.f32.sin_cos(k / sides * std.f32.TAU)
     v3(a * r, b * r, z)
 }
 
-fn hung(s: Seat, k: f32, r: f32, y: f32) -> V3 {
+fn hung(s: Seat, k: f32, r: f32, y: f32) -> math.Vec3 {
     let c = corner(9.0, k, r, 0.0)
     s.at.add(v3(c.x, y, c.y))
 }
@@ -136,7 +136,7 @@ fn pendant(mut m: Mesh, i: u32) {
                 let n = q.sub(p).cross(r.sub(p))
                 if n.dot(n) > 0.00000000000001 {
                     let out = p.add(q).add(r).scale(1.0 / 3.0).sub(s.at.add(v3(0.0, -0.040, 0.0)))
-                    let n = n.scale(100000.0).unit()
+                    let n = n.scale(100000.0).normalize_or_zero()
                     let n = if n.dot(out) < 0.0 { n.scale(-1.0) } else { n }
                     let base = m.count()
                     for c in [p, q, r] { m.vertex(c, n, Paint { material: DROP, ..RUBY }, i.to_f32(), c.y - s.at.y) }
@@ -213,7 +213,7 @@ fn rope(mut m: Mesh, y: f32, r: f32, thick: f32, twist: f32, paint: Paint) {
     }
 }
 
-fn ball(mut m: Mesh, at: V3, r: f32, paint: Paint) {
+fn ball(mut m: Mesh, at: math.Vec3, r: f32, paint: Paint) {
     m.grid(10, 6, at, paint) { u, v =>
         let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
         let (up, out) = std.f32.sin_cos((v - 0.5) * std.f32.PI)
@@ -222,7 +222,7 @@ fn ball(mut m: Mesh, at: V3, r: f32, paint: Paint) {
 }
 
 /// A point of the foot: `u` goes around, `v` up from the table.
-fn foot_side(u: f32, v: f32) -> V3 {
+fn foot_side(u: f32, v: f32) -> math.Vec3 {
     let k = v * (FOOT.len() - 1).to_f32()
     let i = std.num.min(k.to_u64(), FOOT.len() - 2)
     let (y0, r0) = FOOT[i]

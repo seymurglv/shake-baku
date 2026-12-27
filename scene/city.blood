@@ -20,7 +20,7 @@ const WHITE: Paint = Paint { r: 0.90, g: 0.90, b: 0.92, material: SHELL }
 /// Light that falls on the streets.
 @derive(Copy)
 pub struct Lamp {
-    pub at: V3
+    pub at: math.Vec3
     pub r: f32
     pub g: f32
     pub b: f32
@@ -53,22 +53,22 @@ pub fn land(x: f32, z: f32) -> f32 {
 /// Where a building stands, how it is turned and how large its own unit is.
 @derive(Copy)
 struct Site {
-    foot: V3
+    foot: math.Vec3
     angle: f32
     size: f32
 }
 
-fn Site.at(s: Site, p: V3) -> V3 { s.foot.add(p.scale(s.size).turn(s.angle)) }
+fn Site.at(s: Site, p: math.Vec3) -> math.Vec3 { s.foot.add(turn(p.scale(s.size), s.angle)) }
 
 /// A point of an upright ring whose axis runs along the building at `height`.
-fn Site.ring(s: Site, height: f32, x: f32, radius: f32, u: f32) -> V3 {
+fn Site.ring(s: Site, height: f32, x: f32, radius: f32, u: f32) -> math.Vec3 {
     let (up, k) = std.f32.sin_cos(u * std.f32.TAU)
     s.at(v3(x, height + up * radius * 0.97, k * radius))
 }
 
-fn on_land(x: f32, z: f32) -> V3 { v3(x, land(x, z), z) }
+fn on_land(x: f32, z: f32) -> math.Vec3 { v3(x, land(x, z), z) }
 
-fn City.lamp(mut c: City, at: V3, r: f32, g: f32, b: f32, reach: f32, bare: bool) {
+fn City.lamp(mut c: City, at: math.Vec3, r: f32, g: f32, b: f32, reach: f32, bare: bool) {
     c.lamps.push(Lamp { at, r, g, b, reach, bare })
 }
 
@@ -149,7 +149,7 @@ fn flame_tower(mut c: City, x: f32, z: f32, h: f32, angle: f32, mirror: f32) {
         let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
         let deep = 0.165 * std.f32.sqrt(std.f32.max(0.0, 1.0 - std.f32.pow(t, 3.0))) + 0.002
         let p = v3(((left + right) * 0.5 + half * k) * mirror, t, deep * s)
-        foot.add(p.scale(h).turn(angle))
+        foot.add(turn(p.scale(h), angle))
     }
     c.lamp(foot.add(v3(0.0, 0.05, h * 0.2)), 1.0, 0.42, 0.14, 0.20, false)
 }
@@ -265,7 +265,7 @@ fn old_city(mut c: City) {
             c.mesh.block(v3(p.x, low.y + h, p.z), 0.0075, 0.010, 0.006, angle, 0.01, MASONRY)
         }
         if i < corners.len() - 1 { turret(mut c, b, h * 1.32) }
-        c.lamp(middle.add(v3(way.z, 0.0, -way.x).unit().scale(-0.03)).add(v3(0.0, 0.012, 0.0)), 1.0, 0.60, 0.25, 0.10, false)
+        c.lamp(middle.add(v3(way.z, 0.0, -way.x).normalize_or_zero().scale(-0.03)).add(v3(0.0, 0.012, 0.0)), 1.0, 0.60, 0.25, 0.10, false)
     }
     // Two gates side by side, the Gosha Gala.
     let gate = on_land(0.045, 0.165)
@@ -307,7 +307,7 @@ fn old_city(mut c: City) {
 }
 
 /// A house with what makes a roof of Baku: a ledge, a stair head, water tanks, aerials and sometimes a dome.
-fn City.house(mut c: City, n: u32, foot: V3, w: f32, h: f32, d: f32, angle: f32, paint: Paint) {
+fn City.house(mut c: City, n: u32, foot: math.Vec3, w: f32, h: f32, d: f32, angle: f32, paint: Paint) {
     let site = Site { foot, angle, size: 1.0 }
     let trim = Paint { r: paint.r * 1.12, g: paint.g * 1.12, b: paint.b * 1.12, material: PLAIN }
     c.mesh.block(foot, w, h, d, angle, 0.0125, paint)
@@ -364,7 +364,7 @@ fn City.house(mut c: City, n: u32, foot: V3, w: f32, h: f32, d: f32, angle: f32,
 }
 
 /// A tall house of today: glass, a step near the top, a mast with a red light.
-fn City.tower(mut c: City, n: u32, foot: V3, w: f32, h: f32, angle: f32, paint: Paint) {
+fn City.tower(mut c: City, n: u32, foot: math.Vec3, w: f32, h: f32, angle: f32, paint: Paint) {
     let trim = Paint { r: 0.42, g: 0.42, b: 0.46, material: PLAIN }
     c.mesh.block(foot, w, h * 0.80, w, angle, 0.0105, paint)
     c.mesh.block(foot.add(v3(0.0, h * 0.80, 0.0)), w * 1.06, 0.003, w * 1.06, angle, 1.0, trim)
@@ -382,7 +382,7 @@ fn City.tower(mut c: City, n: u32, foot: V3, w: f32, h: f32, angle: f32, paint: 
     }
 }
 
-fn turret(mut c: City, foot: V3, h: f32) {
+fn turret(mut c: City, foot: math.Vec3, h: f32) {
     c.mesh.lathe(foot.sub(v3(0.0, 0.004, 0.0)), 18, [
         (0.0, 0.021), (h * 0.74, 0.0195), (h * 0.80, 0.0235), (h, 0.0235), (h, 0.0185), (h * 0.94, 0.0185), (h * 0.94, 0.0),
     ], Paint { u: 6.0, v: 9.0, ..MASONRY })
@@ -515,7 +515,7 @@ fn quarters(mut c: City) {
     }
 }
 
-fn palm(mut c: City, foot: V3, h: f32) {
+fn palm(mut c: City, foot: math.Vec3, h: f32) {
     let top = foot.add(v3(0.0, h, 0.0))
     c.mesh.bar(foot, top, 0.0009, Paint { r: 0.22, g: 0.15, b: 0.09, material: PLAIN })
     for k in 0..8u32 {

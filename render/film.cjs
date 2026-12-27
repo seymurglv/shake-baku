@@ -25,17 +25,18 @@ async function part(i, first, last) {
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--enable-unsafe-swiftshader', ...(process.env.GPU ? [] : ['--use-angle=swiftshader'])] })
   const page = await browser.newPage({ viewport: { width: size, height: size } })
   await page.goto(`http://localhost:${server.address().port}/?still&quality=${preset}#${encodeURIComponent(wish)}`)
-  await page.waitForFunction('window.globe')
-  await page.evaluate(() => { for (let i = 0; i < 60; i++) globe.step(1 / 60); globe.exports.globe_film(...globe.world, 1) })
+  await page.waitForSelector('body.ready')
+  await page.evaluate(() => { const { exports, app } = blood; for (let i = 0; i < 60; i++) exports.app_step(app, 1 / 60); exports.app_film(app, 1) })
   const encoder = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'mjpeg', '-framerate', rate, '-i', '-', '-c:v', 'libx264',
     '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-threads', '1', file], { stdio: ['pipe', 'inherit', 'inherit'] })
   let steps = 0
   for (let frame = Math.max(first - WARM, 0); frame < last; frame++) {
     const wanted = Math.round(frame / rate / STEP)
     const jpeg = await page.evaluate(([n, dt]) => {
-      for (let i = 0; i < n; i++) globe.step(dt)
-      globe.draw()
-      return globe.canvas.toDataURL('image/jpeg', .97)
+      const { exports, app } = blood
+      for (let i = 0; i < n; i++) exports.app_step(app, dt)
+      exports.app_draw(app)
+      return document.getElementById('globe').toDataURL('image/jpeg', .97)
     }, [wanted - steps, STEP])
     steps = wanted
     if (frame < first) continue

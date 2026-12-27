@@ -1,0 +1,122 @@
+namespace page
+
+/// How fine the picture is: flakes, pixels of the canvas for one of the screen, and pixels along a side of the ball.
+fn fineness(name: str, coarse: bool) -> (u32, f32, f32) {
+    match name {
+        "preview" => (30000, 1.0, 1024.0),
+        "high" => (60000, 2.0, 1792.0),
+        "ultra" => (100000, 3.0, 2880.0),
+        _ => (if coarse { 24000 } else { 60000 }, 2.0, 1792.0),
+    }
+}
+
+/// Finds the parts of the page and WebGL. Without WebGL the page says so.
+pub fn Globe.find_page(mut g: Globe) -> bool needs { Js, WebGl } {
+    let document = Js.get(WINDOW, "document")
+    let p = Page.default()
+    p.classes = Js.get(Js.get(document, "body"), "classList")
+    p.canvas = Js.element(document, "globe")
+    g.gl.it = Js.context(p.canvas, "webgl2", "{\"antialias\":true,\"alpha\":false}")
+    if g.gl.it == 0 {
+        let _ = Js.toggle(p.classes, "failed", true)
+        return false
+    }
+    p.field = Js.element(document, "words")
+    p.speed = Js.element(document, "speed")
+    p.film = Js.element(document, "film")
+    p.feel = Js.element(document, "feel")
+    p.link = Js.element(document, "link")
+    p.cursor = Js.get(p.canvas, "style")
+    p.clock = Js.get(WINDOW, "performance")
+    p.less = Js.media(WINDOW, "(prefers-reduced-motion: reduce)")
+    p.paper = Js.create(document, "canvas")
+    p.pen = Js.context(p.paper, "2d", "{}")
+    g.page = p
+    let coarse = js_is(Js.media(WINDOW, "(pointer: coarse)"), "matches")
+    let search = js_address("search")
+    let (many, sharpest, most) = fineness(scene.asked(search, "quality") ?? "", coarse)
+    let wanted = std.num.parse_u64(scene.asked(search, "flakes") ?? "") catch {
+        Malformed { .. } => many.to_u64(),
+        std.Overflow { .. } => MOST,
+    }
+    g.asked = std.num.clamp(wanted, 1000, MOST)
+    g.many = g.asked
+    g.sharpest = sharpest
+    g.most = most
+    true
+}
+
+/// Builds the city, bakes its light and hands everything to the graphics card.
+pub fn Globe.build(mut g: Globe) needs { Js, WebGl } {
+    let city = scene.build_city()
+    city.mesh.join(scene.build_life())
+    let roofs = scene.roofs(city.mesh)
+    scene.shade(mut city.mesh, roofs)
+    for i in 0..g.roofs.len() { g.roofs[i] = roofs[i] }
+    scene.scatter(mut g.flakes[0..g.many * 4], g.roofs, mut g.piles)
+    scene.fill_bay(mut g.bay, g.roofs)
+    // The fire is already burning and the snow already lies when the page opens.
+    for i in 0..150u32 { scene.burn(mut g.fire, i.to_f32() / 60.0, 0.0166) }
+    let share = g.share()
+    for _ in 0..20u32 { scene.snow_picture(mut g.piles, mut g.picture, share) }
+    g.flame_time = 2.5
+    g.film = -1.0
+
+    let solid: [u32; 5] = [3, 3, 3, 3, 1]
+    g.city = g.gl.mesh(city.mesh.verts, city.mesh.faces, solid)
+    let stand = scene.build_stand()
+    g.stand = g.gl.mesh(stand.verts, stand.faces, solid)
+    let glass = scene.build_glass()
+    g.glass = g.gl.mesh(glass.verts, glass.faces, solid)
+    let (sea, tiles) = sea_mesh(scene.BAY.to_u32() - 1)
+    g.water = g.gl.mesh(sea, tiles, [2])
+    let square: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0]
+    g.screen = g.gl.mesh(square, [0, 1, 2, 0, 2, 3], [2])
+    let bare: Vec<f32> = []
+    for l in city.lamps {
+        if l.bare { for f in [l.at.x, l.at.y, l.at.z, 1.0] { bare.push(f) } }
+    }
+    g.lamps = g.gl.cloud([4])
+    g.gl.scatter(mut g.lamps, bare)
+    g.smoke = g.gl.cloud([4])
+    g.gl.scatter(mut g.smoke, scene.chimneys(g.roofs))
+    g.snow = g.gl.cloud([4])
+    g.sparks = g.gl.cloud([4])
+    g.drops = g.gl.cloud([4, 4])
+
+    g.street_map = g.gl.texture()
+    g.gl.paint(g.street_map, MAP.to_u32(), scene.street_light(city.lamps, roofs))
+    g.snow_map = g.gl.texture()
+    g.gl.paint(g.snow_map, MAP.to_u32(), g.picture)
+    g.fire_map = g.gl.texture()
+    g.sea_map = g.gl.texture()
+    g.words_map = g.gl.texture()
+
+    g.draw_city = g.gl.link(city_vertex(), city_fragment())
+    g.draw_depth = g.gl.link(screen_vertex(), depth_fragment())
+    g.draw_water = g.gl.link(water_vertex(), water_fragment())
+    g.draw_points = g.gl.link(point_vertex(), point_fragment())
+    g.draw_blur = g.gl.link(screen_vertex(), blur_fragment())
+    g.draw_room = g.gl.link(screen_vertex(), room_fragment())
+    g.draw_stand = g.gl.link(world_vertex(), stand_fragment())
+    g.draw_glass = g.gl.link(world_vertex(), glass_fragment())
+}
+
+/// A flat net of `n` by `n` tiles for the water.
+fn sea_mesh(n: u32) -> (Vec<f32>, Vec<u32>) {
+    let places: Vec<f32> = []
+    let faces: Vec<u32> = []
+    for j in 0..=n {
+        for i in 0..=n {
+            places.push(i.to_f32())
+            places.push(j.to_f32())
+        }
+    }
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * (n + 1) + i
+            for f in [a, a + 1, a + n + 2, a, a + n + 2, a + n + 1] { faces.push(f) }
+        }
+    }
+    (places, faces)
+}

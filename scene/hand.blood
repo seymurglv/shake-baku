@@ -24,9 +24,9 @@ const HALF_VIEW: f32 = 0.277
 /// On a narrow screen the view opens until the stand fits.
 pub fn half_view(aspect: f32) -> f32 { std.f32.max(HALF_VIEW, 0.244 / aspect) }
 
-pub fn eye() -> V3 { v3(0.0, 1.02, 5.0) }
+pub fn eye() -> math.Vec3 { v3(0.0, 1.02, 5.0) }
 
-pub fn target() -> V3 { v3(0.0, -0.264, 0.0) }
+pub fn target() -> math.Vec3 { v3(0.0, -0.264, 0.0) }
 
 /// The part of the picture that is seen: its middle, from -1 to 1 in the whole picture, and how much closer it is than
 /// the whole, as a power of two. The picture moves softly after what was asked for.
@@ -79,24 +79,23 @@ pub fn View.step(mut v: View, dt: f32) {
 }
 
 /// Cuts a part out of a picture: the part around (`x`, `y`) fills the whole of it.
-pub fn crop(m: [f32; 16], x: f32, y: f32, scale: f32) -> [f32; 16] {
-    let cut: [f32; 16] = [scale, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x * scale, -y * scale, 0.0, 1.0]
-    mat_mul(cut, m)
+pub fn crop(m: math.Mat4, x: f32, y: f32, scale: f32) -> math.Mat4 {
+    math.Mat4.from_scale(v3(scale, scale, 1.0)).mul(math.Mat4.from_translation(v3(-x, -y, 0.0))).mul(m)
 }
 
 /// Where a line of sight that enters the ball meets the picture of the inside, as the glass bends it.
 /// `see` is the eye and `d` the direction, both in the space of the globe.
-pub fn lens(see: V3, d: V3, inside: [f32; 16]) -> (f32, f32) {
+pub fn lens(see: math.Vec3, d: math.Vec3, inside: math.Mat4) -> (f32, f32) {
     let b = see.dot(d)
-    let p = see.add(d.scale(-b - std.f32.sqrt(std.f32.max(b * b - see.dot(see) + 1.0, 0.0)))).unit()
+    let p = see.add(d.scale(-b - std.f32.sqrt(std.f32.max(b * b - see.dot(see) + 1.0, 0.0)))).normalize_or_zero()
     let eta: f32 = 1.0 / 1.17
     let c = -p.dot(d)
     let k = std.f32.max(1.0 - eta * eta * (1.0 - c * c), 0.0)
     let r = d.scale(eta).add(p.scale(eta * c - std.f32.sqrt(k)))
-    let f = see.unit()
+    let f = see.normalize_or_zero()
     let q = p.sub(r.scale(p.dot(f) / r.dot(f)))
-    let w = inside[3] * q.x + inside[7] * q.y + inside[11] * q.z + inside[15]
-    ((inside[0] * q.x + inside[4] * q.y + inside[8] * q.z + inside[12]) / w, (inside[1] * q.x + inside[5] * q.y + inside[9] * q.z + inside[13]) / w)
+    let seen = inside.mul_vec4(q.extend(1.0))
+    (seen.x / seen.w, seen.y / seen.w)
 }
 
 /// Where a pointer, given in parts of the screen from 0 to 1, touches the upright plane through the globe.

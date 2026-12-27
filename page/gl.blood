@@ -1,31 +1,341 @@
 namespace page
 
-/// The few calls of WebGL that the drawing needs. `web/globe.js` answers them.
-pub extern service Gl {
-    fn program(vertex: [u8], fragment: [u8]) -> u32 = "gl_program";
-    /// `layout` holds the size of every vertex attribute, in floats.
-    fn mesh(vertices: [f32], faces: [u32], layout: [u8]) -> u32 = "gl_mesh";
-    /// Replaces the vertices of a mesh and draws them as points.
-    fn points(mesh: u32, vertices: [f32]) = "gl_points";
-    fn draw(mesh: u32) = "gl_draw";
-    /// `channels` is 1 or 4.
-    fn texture(width: u32, height: u32, channels: u32, pixels: [u8]) -> u32 = "gl_texture";
-    fn repaint(texture: u32, width: u32, height: u32, channels: u32, pixels: [u8]) = "gl_repaint";
-    /// Fills a square texture with exact numbers, four for each point.
-    fn numbers(texture: u32, size: u32, values: [f32]) = "gl_numbers";
-    /// Writes a line of text into a texture, 16 times as wide as high: its body in red, its outline in green.
-    /// Answers which part of the width it takes.
-    fn letters(texture: u32, text: [u8], faint: bool) -> f32 = "gl_letters";
-    /// A picture to draw into; `smooth` asks for smoothed edges and a depth buffer.
-    fn target(width: u32, height: u32, smooth: bool) -> u32 = "gl_target";
-    fn drop_target(target: u32) = "gl_drop_target";
-    /// Draws into a target from now on; 0 is the screen.
-    fn into(target: u32, width: u32, height: u32) = "gl_into";
-    /// Makes what was drawn into a target ready to be read as a texture.
-    fn settle(target: u32) = "gl_settle";
-    fn use_program(program: u32) = "gl_use";
-    fn set(name: [u8], values: [f32]) = "gl_set";
-    fn bind(name: [u8], slot: u32, texture: u32) = "gl_bind";
-    fn blend(on: bool) = "gl_blend";
-    fn depth(on: bool) = "gl_depth";
+/// The calls of WebGL 2 that the drawing needs, as the browser has them.
+extern service WebGl {
+    fn create_shader(gl: u32, kind: u32) -> u32 = "js_call_createShader_n";
+    fn shader_source(gl: u32, shader: u32, source: [u8]) = "js_call_shaderSource_os";
+    fn compile_shader(gl: u32, shader: u32) = "js_call_compileShader_o";
+    fn shader_log(gl: u32, shader: u32) -> u32 = "js_call_getShaderInfoLog_o";
+    fn create_program(gl: u32) -> u32 = "js_call_createProgram";
+    fn attach_shader(gl: u32, program: u32, shader: u32) = "js_call_attachShader_oo";
+    fn link_program(gl: u32, program: u32) = "js_call_linkProgram_o";
+    fn program_parameter(gl: u32, program: u32, name: u32) -> bool = "js_call_getProgramParameter_on";
+    fn use_program(gl: u32, program: u32) = "js_call_useProgram_o";
+    fn uniform_location(gl: u32, program: u32, name: [u8]) -> u32 = "js_call_getUniformLocation_os";
+    fn uniform1(gl: u32, place: u32, value: [f32]) = "js_call_uniform1fv_of";
+    fn uniform2(gl: u32, place: u32, value: [f32]) = "js_call_uniform2fv_of";
+    fn uniform3(gl: u32, place: u32, value: [f32]) = "js_call_uniform3fv_of";
+    fn uniform_matrix(gl: u32, place: u32, transpose: bool, value: [f32]) = "js_call_uniformMatrix4fv_onf";
+    fn uniform_slot(gl: u32, place: u32, slot: u32) = "js_call_uniform1i_on";
+
+    fn create_vertex_array(gl: u32) -> u32 = "js_call_createVertexArray";
+    fn bind_vertex_array(gl: u32, array: u32) = "js_call_bindVertexArray_o";
+    fn create_buffer(gl: u32) -> u32 = "js_call_createBuffer";
+    fn bind_buffer(gl: u32, target: u32, buffer: u32) = "js_call_bindBuffer_no";
+    fn buffer_floats(gl: u32, target: u32, data: [f32], usage: u32) = "js_call_bufferData_nfn";
+    fn buffer_faces(gl: u32, target: u32, data: [u32], usage: u32) = "js_call_bufferData_nun";
+    fn enable_attribute(gl: u32, index: u32) = "js_call_enableVertexAttribArray_n";
+    fn attribute(gl: u32, index: u32, size: u32, kind: u32, normal: bool, stride: u32, from: u32) = "js_call_vertexAttribPointer_nnnnnn";
+    fn draw_arrays(gl: u32, mode: u32, first: u32, count: u32) = "js_call_drawArrays_nnn";
+    fn draw_elements(gl: u32, mode: u32, count: u32, kind: u32, from: u32) = "js_call_drawElements_nnnn";
+
+    fn create_texture(gl: u32) -> u32 = "js_call_createTexture";
+    fn bind_texture(gl: u32, target: u32, texture: u32) = "js_call_bindTexture_no";
+    fn active_texture(gl: u32, slot: u32) = "js_call_activeTexture_n";
+    fn texture_parameter(gl: u32, target: u32, name: u32, value: u32) = "js_call_texParameteri_nnn";
+    fn texture_storage(gl: u32, target: u32, levels: u32, inner: u32, width: u32, height: u32) = "js_call_texStorage2D_nnnnn";
+    fn image_bytes(gl: u32, target: u32, level: u32, inner: u32, width: u32, height: u32, border: u32, format: u32, kind: u32, pixels: [u8]) = "js_call_texImage2D_nnnnnnnnb";
+    fn image_floats(gl: u32, target: u32, level: u32, inner: u32, width: u32, height: u32, border: u32, format: u32, kind: u32, pixels: [f32]) = "js_call_texImage2D_nnnnnnnnf";
+    fn image_canvas(gl: u32, target: u32, level: u32, inner: u32, format: u32, kind: u32, canvas: u32) = "js_call_texImage2D_nnnnno";
+    fn generate_mipmap(gl: u32, target: u32) = "js_call_generateMipmap_n";
+    fn pixel_store(gl: u32, name: u32, value: u32) = "js_call_pixelStorei_nn";
+    fn delete_texture(gl: u32, texture: u32) = "js_call_deleteTexture_o";
+
+    fn create_framebuffer(gl: u32) -> u32 = "js_call_createFramebuffer";
+    fn bind_framebuffer(gl: u32, target: u32, frame: u32) = "js_call_bindFramebuffer_no";
+    fn framebuffer_texture(gl: u32, target: u32, place: u32, kind: u32, texture: u32, level: u32) = "js_call_framebufferTexture2D_nnnon";
+    fn create_renderbuffer(gl: u32) -> u32 = "js_call_createRenderbuffer";
+    fn bind_renderbuffer(gl: u32, target: u32, buffer: u32) = "js_call_bindRenderbuffer_no";
+    fn renderbuffer_storage(gl: u32, target: u32, samples: u32, format: u32, width: u32, height: u32) = "js_call_renderbufferStorageMultisample_nnnnn";
+    fn framebuffer_renderbuffer(gl: u32, target: u32, place: u32, kind: u32, buffer: u32) = "js_call_framebufferRenderbuffer_nnno";
+    fn blit_framebuffer(gl: u32, x0: u32, y0: u32, x1: u32, y1: u32, to_x0: u32, to_y0: u32, to_x1: u32, to_y1: u32, mask: u32, filter: u32) = "js_call_blitFramebuffer_nnnnnnnnnn";
+    fn invalidate_framebuffer(gl: u32, target: u32, places: [u32]) = "js_call_invalidateFramebuffer_nu";
+    fn delete_framebuffer(gl: u32, frame: u32) = "js_call_deleteFramebuffer_o";
+    fn delete_renderbuffer(gl: u32, buffer: u32) = "js_call_deleteRenderbuffer_o";
+
+    fn viewport(gl: u32, x: u32, y: u32, width: u32, height: u32) = "js_call_viewport_nnnn";
+    fn clear(gl: u32, mask: u32) = "js_call_clear_n";
+    fn depth_mask(gl: u32, on: bool) = "js_call_depthMask_n";
+    fn enable(gl: u32, what: u32) = "js_call_enable_n";
+    fn disable(gl: u32, what: u32) = "js_call_disable_n";
+    fn blend(gl: u32, from: u32, to: u32, alpha_from: u32, alpha_to: u32) = "js_call_blendFuncSeparate_nnnn";
+    fn is_lost(gl: u32) -> bool = "js_call_isContextLost";
 }
+
+const TRIANGLES: u32 = 4
+const LINK_STATUS: u32 = 0x8B82
+const VERTEX_SHADER: u32 = 0x8B31
+const FRAGMENT_SHADER: u32 = 0x8B30
+const ARRAY_BUFFER: u32 = 0x8892
+const ELEMENT_ARRAY_BUFFER: u32 = 0x8893
+const STATIC_DRAW: u32 = 0x88E4
+const STREAM_DRAW: u32 = 0x88E0
+const FLOAT: u32 = 0x1406
+const UNSIGNED_INT: u32 = 0x1405
+const UNSIGNED_BYTE: u32 = 0x1401
+const TEXTURE_2D: u32 = 0x0DE1
+const TEXTURE0: u32 = 0x84C0
+const MAG_FILTER: u32 = 0x2800
+const MIN_FILTER: u32 = 0x2801
+const WRAP_S: u32 = 0x2802
+const WRAP_T: u32 = 0x2803
+const NEAREST: u32 = 0x2600
+const LINEAR: u32 = 0x2601
+const LINEAR_MIPMAP_LINEAR: u32 = 0x2703
+const REPEAT: u32 = 0x2901
+const CLAMP_TO_EDGE: u32 = 0x812F
+const UNPACK_ALIGNMENT: u32 = 0x0CF5
+const RED: u32 = 0x1903
+const RGBA: u32 = 0x1908
+const R8: u32 = 0x8229
+const RGBA8: u32 = 0x8058
+const RGBA32F: u32 = 0x8814
+const DEPTH24: u32 = 0x81A6
+const FRAMEBUFFER: u32 = 0x8D40
+const READ_FRAMEBUFFER: u32 = 0x8CA8
+const DRAW_FRAMEBUFFER: u32 = 0x8CA9
+const RENDERBUFFER: u32 = 0x8D41
+const COLOR_ATTACHMENT0: u32 = 0x8CE0
+const DEPTH_ATTACHMENT: u32 = 0x8D00
+const COLOR_BIT: u32 = 0x4000
+const DEPTH_BIT: u32 = 0x0100
+const DEPTH_TEST: u32 = 0x0B71
+const BLEND: u32 = 0x0BE2
+const ZERO: u32 = 0
+const ONE: u32 = 1
+const ONE_MINUS_SRC_ALPHA: u32 = 0x0303
+
+/// How many places of values all programs together may have; a power of two.
+const PLACES: u32 = 512
+
+/// WebGL and what it is asked for in every frame: the program in use and where each program keeps its values.
+@repr(C)
+pub struct Gl { it: u32, program: u32, names: [u32; 512], places: [u32; 512] }
+
+/// Triangles, or points when `points` is not zero. `stride` is the size of one vertex in floats.
+@repr(C)
+@derive(Copy, Default)
+pub struct Mesh { array: u32, data: u32, count: u32, points: u32, stride: u32 }
+
+/// A picture to draw into. A smooth one is drawn into `rough`, with four samples for a pixel, and settles into `frame`.
+@repr(C)
+@derive(Copy, Default)
+pub struct Target { texture: u32, frame: u32, rough: u32, color: u32, depth: u32, size: u32 }
+
+fn Gl.shader(gl: Gl, program: u32, kind: u32, source: [u8]) -> u32 needs { WebGl } {
+    let shader = WebGl.create_shader(gl.it, kind)
+    WebGl.shader_source(gl.it, shader, source)
+    WebGl.compile_shader(gl.it, shader)
+    WebGl.attach_shader(gl.it, program, shader)
+    shader
+}
+
+/// A program for the graphics card. Its mistakes go to the console of the browser.
+pub fn Gl.link(gl: Gl, vertex: [u8], fragment: [u8]) -> u32 needs { Js, WebGl } {
+    let program = WebGl.create_program(gl.it)
+    let shaders = [gl.shader(program, VERTEX_SHADER, vertex), gl.shader(program, FRAGMENT_SHADER, fragment)]
+    WebGl.link_program(gl.it, program)
+    let fine = WebGl.program_parameter(gl.it, program, LINK_STATUS)
+    for shader in shaders {
+        if !fine { Js.error(Js.get(WINDOW, "console"), WebGl.shader_log(gl.it, shader)) }
+        Js.drop(shader)
+    }
+    program
+}
+
+pub fn Gl.use_program(mut gl: Gl, program: u32) needs { WebGl } {
+    gl.program = program
+    WebGl.use_program(gl.it, program)
+}
+
+/// Where the program in use keeps a value. Asking WebGL every time is slow, so the answers are kept.
+fn Gl.place(mut gl: Gl, name: [u8]) -> u32 needs { WebGl } {
+    let key = place_key(gl.program, name)
+    let at = (key % PLACES).to_u64()
+    for _ in 0..PLACES {
+        if gl.names[at] == key { return gl.places[at] }
+        if gl.names[at] == 0 {
+            gl.names[at] = key
+            gl.places[at] = WebGl.uniform_location(gl.it, gl.program, name)
+            return gl.places[at]
+        }
+        at = (at + 1) % PLACES.to_u64()
+    }
+    0
+}
+
+/// FNV-1a, never zero.
+@overflow(wrap)
+fn place_key(program: u32, name: [u8]) -> u32 {
+    let key: u32 = (2166136261 ^ program) * 16777619
+    for c in name { key = (key ^ c.to_u32()) * 16777619 }
+    key | 1
+}
+
+/// Gives a value to the program in use: one to three numbers, a matrix, or a list of pairs.
+pub fn Gl.set(mut gl: Gl, name: [u8], value: [f32]) needs { WebGl } {
+    let at = gl.place(name)
+    match value.len() {
+        1 => WebGl.uniform1(gl.it, at, value),
+        3 => WebGl.uniform3(gl.it, at, value),
+        16 => WebGl.uniform_matrix(gl.it, at, false, value),
+        _ => WebGl.uniform2(gl.it, at, value),
+    }
+}
+
+pub fn Gl.point(mut gl: Gl, name: [u8], p: math.Vec3) needs { WebGl } { gl.set(name, [p.x, p.y, p.z]) }
+
+pub fn Gl.matrix(mut gl: Gl, name: [u8], m: math.Mat4) needs { WebGl } {
+    let (a, b, c, d) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis)
+    gl.set(name, [a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w, d.x, d.y, d.z, d.w])
+}
+
+/// Shows a texture to the program in use.
+pub fn Gl.show(mut gl: Gl, name: [u8], slot: u32, texture: u32) needs { WebGl } {
+    WebGl.active_texture(gl.it, TEXTURE0 + slot)
+    WebGl.bind_texture(gl.it, TEXTURE_2D, texture)
+    let at = gl.place(name)
+    WebGl.uniform_slot(gl.it, at, slot)
+}
+
+/// `layout` holds the size of every attribute of a vertex, in floats.
+pub fn Gl.mesh(gl: Gl, vertices: [f32], faces: [u32], layout: [u32]) -> Mesh needs { WebGl } {
+    let m = Mesh { array: WebGl.create_vertex_array(gl.it), data: WebGl.create_buffer(gl.it), count: faces.len().to_u32(), points: 0, stride: 0 }
+    WebGl.bind_vertex_array(gl.it, m.array)
+    WebGl.bind_buffer(gl.it, ARRAY_BUFFER, m.data)
+    WebGl.buffer_floats(gl.it, ARRAY_BUFFER, vertices, STATIC_DRAW)
+    for size in layout { m.stride += size }
+    let from: u32 = 0
+    for i in 0..layout.len() {
+        WebGl.enable_attribute(gl.it, i.to_u32())
+        WebGl.attribute(gl.it, i.to_u32(), layout[i], FLOAT, false, m.stride * 4, from * 4)
+        from += layout[i]
+    }
+    WebGl.bind_buffer(gl.it, ELEMENT_ARRAY_BUFFER, WebGl.create_buffer(gl.it))
+    WebGl.buffer_faces(gl.it, ELEMENT_ARRAY_BUFFER, faces, STATIC_DRAW)
+    m
+}
+
+/// A cloud of points. `scatter` gives it its vertices, as often as they change.
+pub fn Gl.cloud(gl: Gl, layout: [u32]) -> Mesh needs { WebGl } {
+    let none: Vec<f32> = []
+    let nothing: Vec<u32> = []
+    gl.mesh(none, nothing, layout)
+}
+
+pub fn Gl.scatter(gl: Gl, mut m: Mesh, vertices: [f32]) needs { WebGl } {
+    WebGl.bind_buffer(gl.it, ARRAY_BUFFER, m.data)
+    WebGl.buffer_floats(gl.it, ARRAY_BUFFER, vertices, STREAM_DRAW)
+    m.points = vertices.len().to_u32() / m.stride
+}
+
+pub fn Gl.draw(gl: Gl, m: Mesh) needs { WebGl } {
+    WebGl.bind_vertex_array(gl.it, m.array)
+    if m.count == 0 { WebGl.draw_arrays(gl.it, 0, 0, m.points) } else { WebGl.draw_elements(gl.it, TRIANGLES, m.count, UNSIGNED_INT, 0) }
+}
+
+fn Gl.filter(gl: Gl, how: u32) needs { WebGl } {
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, MIN_FILTER, how)
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, MAG_FILTER, how)
+}
+
+/// An empty texture that repeats sideways and ends at the top and at the bottom.
+pub fn Gl.texture(gl: Gl) -> u32 needs { WebGl } {
+    let texture = WebGl.create_texture(gl.it)
+    WebGl.bind_texture(gl.it, TEXTURE_2D, texture)
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, WRAP_S, REPEAT)
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, WRAP_T, CLAMP_TO_EDGE)
+    gl.filter(LINEAR)
+    texture
+}
+
+/// Fills a square texture with bytes, one or four for each point.
+pub fn Gl.paint(gl: Gl, texture: u32, size: u32, pixels: [u8]) needs { WebGl } {
+    let (inner, format) = if pixels.len() == (size * size).to_u64() { (R8, RED) } else { (RGBA8, RGBA) }
+    WebGl.bind_texture(gl.it, TEXTURE_2D, texture)
+    WebGl.pixel_store(gl.it, UNPACK_ALIGNMENT, 1)
+    WebGl.image_bytes(gl.it, TEXTURE_2D, 0, inner, size, size, 0, format, UNSIGNED_BYTE, pixels)
+}
+
+/// Fills a square texture with exact numbers, four for each point.
+pub fn Gl.numbers(gl: Gl, texture: u32, size: u32, values: [f32]) needs { WebGl } {
+    WebGl.bind_texture(gl.it, TEXTURE_2D, texture)
+    gl.filter(NEAREST)
+    WebGl.image_floats(gl.it, TEXTURE_2D, 0, RGBA32F, size, size, 0, RGBA, FLOAT, values)
+}
+
+/// Fills a texture with what is drawn on a canvas, and with smaller copies of it for a view from afar.
+pub fn Gl.copy_canvas(gl: Gl, texture: u32, canvas: u32) needs { WebGl } {
+    WebGl.bind_texture(gl.it, TEXTURE_2D, texture)
+    WebGl.image_canvas(gl.it, TEXTURE_2D, 0, RGBA8, RGBA, UNSIGNED_BYTE, canvas)
+    WebGl.generate_mipmap(gl.it, TEXTURE_2D)
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, MIN_FILTER, LINEAR_MIPMAP_LINEAR)
+}
+
+fn Gl.samples(gl: Gl, size: u32, format: u32, place: u32) -> u32 needs { WebGl } {
+    let buffer = WebGl.create_renderbuffer(gl.it)
+    WebGl.bind_renderbuffer(gl.it, RENDERBUFFER, buffer)
+    WebGl.renderbuffer_storage(gl.it, RENDERBUFFER, 4, format, size, size)
+    WebGl.framebuffer_renderbuffer(gl.it, FRAMEBUFFER, place, RENDERBUFFER, buffer)
+    buffer
+}
+
+/// A square to draw into; a smooth one has soft edges and knows what is in front.
+pub fn Gl.target(gl: Gl, size: u32, smooth: bool) -> Target needs { WebGl } {
+    let t = Target.default()
+    t.size = size
+    t.texture = gl.texture()
+    WebGl.texture_parameter(gl.it, TEXTURE_2D, WRAP_S, CLAMP_TO_EDGE)
+    WebGl.texture_storage(gl.it, TEXTURE_2D, 1, RGBA8, size, size)
+    t.frame = WebGl.create_framebuffer(gl.it)
+    WebGl.bind_framebuffer(gl.it, FRAMEBUFFER, t.frame)
+    WebGl.framebuffer_texture(gl.it, FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, t.texture, 0)
+    if smooth {
+        t.rough = WebGl.create_framebuffer(gl.it)
+        WebGl.bind_framebuffer(gl.it, FRAMEBUFFER, t.rough)
+        t.color = gl.samples(size, RGBA8, COLOR_ATTACHMENT0)
+        t.depth = gl.samples(size, DEPTH24, DEPTH_ATTACHMENT)
+    }
+    t
+}
+
+pub fn Gl.drop_target(gl: Gl, t: Target) needs { Js, WebGl } {
+    WebGl.delete_texture(gl.it, t.texture)
+    for frame in [t.frame, t.rough] { WebGl.delete_framebuffer(gl.it, frame) }
+    for buffer in [t.color, t.depth] { WebGl.delete_renderbuffer(gl.it, buffer) }
+    for it in [t.texture, t.frame, t.rough, t.color, t.depth] { Js.drop(it) }
+}
+
+fn Gl.begin(gl: Gl, frame: u32, width: u32, height: u32) needs { WebGl } {
+    WebGl.bind_framebuffer(gl.it, FRAMEBUFFER, frame)
+    WebGl.viewport(gl.it, 0, 0, width, height)
+    WebGl.depth_mask(gl.it, true)
+    WebGl.clear(gl.it, COLOR_BIT | DEPTH_BIT)
+}
+
+/// Draws into a target from now on.
+pub fn Gl.into(gl: Gl, t: Target) needs { WebGl } { gl.begin(if t.rough != 0 { t.rough } else { t.frame }, t.size, t.size) }
+
+/// Draws on the screen from now on.
+pub fn Gl.into_screen(gl: Gl, width: u32, height: u32) needs { WebGl } { gl.begin(0, width, height) }
+
+/// Makes what was drawn into a smooth target ready to be read as a texture.
+pub fn Gl.settle(gl: Gl, t: Target) needs { WebGl } {
+    WebGl.bind_framebuffer(gl.it, READ_FRAMEBUFFER, t.rough)
+    WebGl.bind_framebuffer(gl.it, DRAW_FRAMEBUFFER, t.frame)
+    WebGl.blit_framebuffer(gl.it, 0, 0, t.size, t.size, 0, 0, t.size, t.size, COLOR_BIT, NEAREST)
+    WebGl.invalidate_framebuffer(gl.it, READ_FRAMEBUFFER, [COLOR_ATTACHMENT0, DEPTH_ATTACHMENT])
+}
+
+/// Lays what is drawn over what is there. The alpha channel keeps the glow.
+pub fn Gl.blend(gl: Gl, on: bool) needs { WebGl } {
+    if on { WebGl.enable(gl.it, BLEND) } else { WebGl.disable(gl.it, BLEND) }
+    WebGl.blend(gl.it, ONE, ONE_MINUS_SRC_ALPHA, ZERO, ONE_MINUS_SRC_ALPHA)
+    WebGl.depth_mask(gl.it, !on)
+}
+
+pub fn Gl.depth(gl: Gl, on: bool) needs { WebGl } {
+    if on { WebGl.enable(gl.it, DEPTH_TEST) } else { WebGl.disable(gl.it, DEPTH_TEST) }
+}
+
+pub fn Gl.is_lost(gl: Gl) -> bool needs { WebGl } { WebGl.is_lost(gl.it) }

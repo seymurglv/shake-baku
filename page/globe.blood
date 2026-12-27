@@ -1,0 +1,66 @@
+namespace page
+
+const MAP: u64 = 256
+/// The most flakes that an address may ask for.
+const MOST: u64 = 200000
+
+/// Everything the page remembers. It is one flat block of memory: the browser asks how big it is, keeps it, and hands it
+/// back with every event, so the big arrays never move. An array wants its length written out; `fits` holds
+/// these numbers against the names they stand for.
+@repr(C)
+pub struct Globe {
+    flakes: [f32; 800000],
+    field: [f32; 131072], next: [f32; 131072], work: [f32; 65536],
+    roofs: [f32; 65536], piles: [f32; 131072],
+    bay: [f32; 114688], spray: [f32; 11200], fire: [f32; 73728], hangs: [f32; 112],
+    /// Pictures on their way to the graphics card.
+    picture: [u8; 65536], sheet: [f32; 65536],
+
+    /// How many flakes were asked for, and how many are in the air after a slow device had some taken away.
+    asked: u64, many: u64,
+    /// The most pixels of the canvas for one of the screen, and along a side of the inside of the ball.
+    sharpest: f32, most: f32,
+
+    frame: u32, time: f32, flame_time: f32,
+    hand: scene.Hand, fingers: scene.Fingers, sea: scene.Sea, pace: scene.Pace, level: u32,
+    /// What the liquid felt in the last step.
+    shoved: scene.Shove,
+    /// Knocks that the space bar still owes, and the time to the next one.
+    knocks: u32, knock_in: f32,
+    /// Where the film is, in seconds, or below zero while there is none.
+    film: f32,
+    /// Rises when somebody shakes the globe, so that the stones answer with light.
+    glint: f32,
+
+    gl: Gl,
+    city: Mesh, lamps: Mesh, smoke: Mesh, sparks: Mesh, snow: Mesh, drops: Mesh, water: Mesh, glass: Mesh, stand: Mesh, screen: Mesh,
+    street_map: u32, snow_map: u32, fire_map: u32, sea_map: u32, words_map: u32,
+    draw_city: u32, draw_depth: u32, draw_water: u32, draw_points: u32, draw_blur: u32, draw_room: u32, draw_stand: u32, draw_glass: u32,
+    inside: Target, mirrored: Target, glow_a: Target, glow_b: Target,
+
+    page: Page,
+}
+
+/// The parts of the page, and what the visitor is doing with them.
+@repr(C)
+@derive(Copy, Default)
+pub struct Page {
+    canvas: u32, field: u32, speed: u32, film: u32, feel: u32, link: u32,
+    classes: u32, cursor: u32, clock: u32, less: u32, paper: u32, pen: u32, width: u32, height: u32,
+    /// The pointer that holds the globe, and whether the last press was a tap on the stand.
+    pointer: i32, holds: bool, tapped: bool,
+    /// Whether the inscription is being written, whether its caret is lit, and how wide it is.
+    writing: bool, caret: bool, wide: f32,
+    /// Moments, in milliseconds: the last frame, the last line about speed, and when the link button says its name again.
+    before: f64, told: f64, link_until: f64,
+    /// Time that Blood spent on steps since the last line, and how many there were.
+    spent: f64, steps: u32,
+}
+
+/// Whether every array is as long as the code that fills it expects.
+pub fn fits(g: Globe) -> bool {
+    g.flakes.len() == MOST * 4 && g.roofs.len() == MAP * MAP && g.piles.len() == scene.PILES &&
+    g.field.len() == scene.FIELD && g.next.len() == scene.FIELD && g.work.len() == scene.FIELD / 2 &&
+    g.bay.len() == scene.BAY_SIZE && g.spray.len() == scene.SPRAY && g.sheet.len() == scene.BAY * scene.BAY * 4 &&
+    g.fire.len() == scene.FIRE_SIZE && g.hangs.len() == scene.SWING_SIZE
+}

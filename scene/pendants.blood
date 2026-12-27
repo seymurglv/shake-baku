@@ -9,7 +9,7 @@ pub const PENDANTS: u64 = 28
 pub const SWING_SIZE: u64 = PENDANTS * 4
 
 /// Lets the pendants swing. `push` is how the glass is accelerated and `down` the way things fall, both in its own space.
-pub fn swing(mut s: [f32], push: V3, down: V3, dt: f32) {
+pub fn swing(mut s: [f32], push: math.Vec3, down: math.Vec3, dt: f32) {
     let speeds = PENDANTS * 2
     for i in 0..PENDANTS {
         let (sin, cos) = std.f32.sin_cos((i.to_f32() + 0.5) / PENDANTS.to_f32() * std.f32.TAU)

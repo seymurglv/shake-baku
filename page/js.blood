@@ -1,0 +1,74 @@
+namespace page
+
+/// The browser. Every object of it is a number here, and `web/blood.js` reads what a call means from its name, so this
+/// file is the whole agreement between the two languages.
+pub extern service Js {
+    /// A property that is an object, a function or text; 0 if there is none. Give it back with `drop`.
+    fn get(it: u32, name: [u8]) -> u32 = "js_get";
+    /// A property that is a number or a yes and no.
+    fn number(it: u32, name: [u8]) -> f64 = "js_number";
+    fn put(it: u32, name: [u8], value: f64) = "js_put";
+    fn write(it: u32, name: [u8], text: [u8]) = "js_write";
+    /// Copies a piece of text into `out` and answers how many bytes it took.
+    fn text(it: u32, mut out: [u8]) -> u32 = "js_text";
+    fn drop(it: u32) = "js_drop";
+
+    /// Calls `app_event` with `code` whenever `event` happens.
+    fn listen(it: u32, event: [u8], code: u32) = "js_call_addEventListener_sk";
+    fn next_frame(window: u32, code: u32) -> u32 = "js_call_requestAnimationFrame_k";
+    /// Waits for a promise: one code for its good end, one for the bad one.
+    fn then(promise: u32, good: u32, bad: u32) -> u32 = "js_call_then_kk";
+    fn prevent(event: u32) = "js_call_preventDefault";
+    fn now(performance: u32) -> f64 = "js_call_now";
+
+    fn element(document: u32, id: [u8]) -> u32 = "js_call_getElementById_s";
+    fn create(document: u32, tag: [u8]) -> u32 = "js_call_createElement_s";
+    fn context(canvas: u32, kind: [u8], options: [u8]) -> u32 = "js_call_getContext_sj";
+    fn toggle(classes: u32, name: [u8], on: bool) -> bool = "js_call_toggle_sn";
+    fn focus(element: u32, options: [u8]) = "js_call_focus_j";
+    fn capture(element: u32, pointer: i32) = "js_call_setPointerCapture_n";
+    fn coalesced(event: u32) -> u32 = "js_call_getCoalescedEvents";
+    fn at(list: u32, index: u32) -> u32 = "js_call_at_n";
+    fn media(window: u32, query: [u8]) -> u32 = "js_call_matchMedia_s";
+    fn load(fonts: u32, font: [u8], letters: [u8]) -> u32 = "js_call_load_ss";
+    fn replace(history: u32, state: u32, title: [u8], address: [u8]) = "js_call_replaceState_oss";
+    fn reload(location: u32) = "js_call_reload";
+    fn copy(clipboard: u32, text: [u8]) -> u32 = "js_call_writeText_s";
+    fn share(navigator: u32, what: [u8]) -> u32 = "js_call_share_j";
+    fn ask(sensor: u32) -> u32 = "js_call_requestPermission";
+    fn error(console: u32, what: u32) = "js_call_error_o";
+
+    // The pen that writes on a canvas.
+    fn rect(pen: u32, x: f32, y: f32, width: f32, height: f32) = "js_call_fillRect_nnnn";
+    fn stroke_text(pen: u32, text: [u8], x: f32, y: f32) = "js_call_strokeText_snn";
+    fn fill_text(pen: u32, text: [u8], x: f32, y: f32) = "js_call_fillText_snn";
+    fn measure(pen: u32, text: [u8]) -> u32 = "js_call_measureText_s";
+}
+
+pub const WINDOW: u32 = 1
+
+/// A property that is text, or nothing if it is too long to be meant seriously.
+pub fn js_line(it: u32, name: [u8]) -> str needs { Js } {
+    let line = Js.get(it, name)
+    if line == 0 { return "" }
+    let room: [u8; 4096] = [0; 4096]
+    let n = Js.text(line, mut room)
+    Js.drop(line)
+    std.text.from_utf8_lossy(room[0..n.to_u64()])
+}
+
+/// A part of the address of the page, such as `hash`.
+pub fn js_address(part: [u8]) -> str needs { Js } {
+    let location = Js.get(WINDOW, "location")
+    let line = js_line(location, part)
+    Js.drop(location)
+    line
+}
+
+/// Tells Blood how a promise ended: `good` or `bad`.
+pub fn js_after(promise: u32, good: u32, bad: u32) needs { Js } {
+    Js.drop(Js.then(promise, good, bad))
+    Js.drop(promise)
+}
+
+pub fn js_is(it: u32, name: [u8]) -> bool needs { Js } { Js.number(it, name) == 1.0 }

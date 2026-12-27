@@ -1,0 +1,95 @@
+namespace scene
+
+// The address of the page. A wish lives after its #, which browsers never send to a server.
+
+const HEX: [u8; 16] = b"0123456789ABCDEF"
+
+fn plain(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '!' || c == '~' || c == '*'
+}
+
+/// Writes text so that it may stand in an address.
+pub fn to_address(text: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in text {
+        if plain(c) {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_byte(HEX[(c >> 4).to_u64()])
+            out.push_byte(HEX[(c & 15).to_u64()])
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+fn digit(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    let low = c | 32
+    if low >= 'a' && low <= 'f' { .Some(low - 'a' + 10) } else { .None }
+}
+
+/// Reads such text back. What makes no sense stays as it is: `greeting` cleans it.
+pub fn from_address(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text[i] == '%' && i + 2 < text.len() {
+            if digit(text[i + 1]) is .Some(high) && digit(text[i + 2]) is .Some(low) {
+                out.push(high * 16 + low)
+                i += 3
+                continue
+            }
+        }
+        out.push(text[i])
+        i += 1
+    }
+    out
+}
+
+/// The value of `name` in the part of an address after its question mark; nothing if it is not there.
+pub fn asked(search: str, name: str) -> Option<str> {
+    for part in search.replace("?", "").split("&") {
+        if part == name { return .Some("") }
+        if part.starts_with("$name=") { return .Some(part[name.len() + 1..part.len()].clone()) }
+    }
+    .None
+}
+
+/// A whole number with commas between the thousands.
+pub fn thousands(n: u32) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    let zeros = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${thousands(n / 1000)},$zeros$rest"
+}
+
+test "a wish survives the way through an address" {
+    for wish in ["Yeni iliniz mübarək!", "100% & more #1", "a+b c", ""] {
+        let link = to_address(wish)
+        assert !link.contains(" ") && !link.contains("#") && !link.contains("&")
+        assert greeting(from_address(link)) == wish
+    }
+    assert to_address("ü 1") == "%C3%BC%201"
+}
+
+test "a broken address breaks nothing" {
+    assert greeting(from_address("%")) == "%"
+    assert greeting(from_address("%4")) == "%4"
+    assert greeting(from_address("%zz%41")) == "%zzA"
+    assert greeting(from_address("%FF%00ok")) == "ok"
+}
+
+test "questions of an address are answered by name" {
+    assert (asked("?quality=ultra&still", "quality") ?? "") == "ultra"
+    assert asked("?quality=ultra&still", "still").is_some()
+    assert asked("?quality=ultra", "flakes").is_none()
+    assert asked("", "still").is_none()
+}
+
+test "thousands are parted by commas" {
+    assert thousands(0) == "0"
+    assert thousands(999) == "999"
+    assert thousands(60000) == "60,000"
+    assert thousands(1002030) == "1,002,030"
+}

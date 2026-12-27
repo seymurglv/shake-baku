@@ -153,7 +153,7 @@ pub fn wave(mut b: [f32], lean_x: f32, lean_z: f32, dt: f32) {
 
 /// The sea for one step: `push` is the jolt of the glass and `down` the way its liquid falls.
 /// Strong shaking rocks the bay to and fro until a wave goes over the quay.
-pub fn Sea.step(mut s: Sea, mut b: [f32], push: V3, down: V3, wind: V3, dt: f32) {
+pub fn Sea.step(mut s: Sea, mut b: [f32], push: math.Vec3, down: math.Vec3, wind: math.Vec3, dt: f32) {
     let jolt = std.f32.sqrt(push.dot(push))
     s.anger = std.f32.min((s.anger + std.f32.min(jolt, 90.0) * 0.022 * dt) * std.f32.exp(-0.50 * dt), 1.0)
     s.beat = if s.anger > 0.03 { s.beat + 2.6 * dt } else { 0.0 }

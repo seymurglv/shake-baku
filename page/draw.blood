@@ -1,0 +1,244 @@
+namespace page
+
+/// Draws one frame. The inside of the ball is a picture of its own, and the glass shows it bent.
+pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
+    let (width, height) = g.measure()
+    if width == 0 || height == 0 { return }
+    let aspect = width.to_f32() / height.to_f32()
+    let filmed = g.film >= 0.0
+    let shot = if filmed { scene.shot(g.film) } else {
+        scene.Shot { eye: scene.eye(), target: scene.target(), half: scene.half_view(aspect), soft: 0.0, light: 1.0 }
+    }
+    let half = if filmed { shot.half * std.f32.max(1.0, 0.88 / aspect) } else { shot.half }
+    let model = g.hand.pose.model()
+    let away = std.f32.sqrt(shot.eye.dot(shot.eye))
+    let lens = math.Mat4.perspective_rh_no(2.0 * std.f32.atan(half), aspect, if away > 3.5 { 1.0 } else { 0.12 }, 20.0)
+    let (view_x, view_y) = g.hand.view.middle()
+    let near = g.hand.view.scale()
+    let room = scene.crop(lens.mul(math.Mat4.look_at_rh(shot.eye, shot.target, math.Vec3.Y)), view_x, view_y, near)
+    let camera = room.mul(model)
+    // Inside, the globe stands still and the eye moves around it.
+    let see = scene.unturn(model, shot.eye.sub(model.w_axis.truncate()))
+    let far = std.f32.sqrt(see.dot(see))
+    let reach = 1.0 / std.f32.sqrt(far * far - 1.0) * 1.03
+    let ball = math.Mat4.perspective_rh_no(2.0 * std.f32.atan(reach), 1.0, std.f32.clamp(far - 1.0, 0.05, 1.0), 20.0)
+    let inside = ball.mul(math.Mat4.look_at_rh(see, math.Vec3.ZERO, math.Vec3.Y))
+
+    let ahead = shot.target.sub(shot.eye).normalize_or_zero()
+    let right = ahead.cross(math.Vec3.Y).normalize_or_zero().scale(half * aspect)
+    let up = right.cross(ahead).normalize_or_zero().scale(half)
+    let ahead = ahead.add(right.scale(view_x)).add(up.scale(view_y))
+    let right = right.scale(1.0 / near)
+    let up = up.scale(1.0 / near)
+
+    // Only the part of the inside that the glass shows is drawn: look through it at a grid of points.
+    let (x0, x1, y0, y1) = (1.0f32, -1.0f32, 1.0f32, -1.0f32)
+    for j in 0..9u32 {
+        for i in 0..9u32 {
+            let d = ahead.add(right.scale(i.to_f32() / 4.0 - 1.0)).add(up.scale(j.to_f32() / 4.0 - 1.0)).normalize_or_zero()
+            let (x, y) = scene.lens(see, scene.unturn(model, d), inside)
+            x0 = std.f32.min(x0, x)
+            x1 = std.f32.max(x1, x)
+            y0 = std.f32.min(y0, y)
+            y1 = std.f32.max(y1, y)
+        }
+    }
+    let part = 1.0 / std.f32.clamp(std.f32.max(x1 - x0, y1 - y0) * 0.5 * 1.06, 0.05, 1.0)
+    let part_x = (x0 + x1) * 0.5
+    let part_y = (y0 + y1) * 0.5
+    let inside = scene.crop(inside, part_x, part_y, part)
+
+    // The picture of the inside covers only the ball. Its size follows the resting globe, so it doesn't change in motion.
+    let wide = if filmed { std.num.max(width, height).to_f32() * 1.1 } else { 0.2005 / half * height.to_f32() * 1.25 }
+    g.resize((std.f32.clamp(wide, 128.0, g.most) / 16.0).to_u32() * 16)
+    let v = View { inside, see, cut: scene.v3(part_x, part_y, part) }
+    g.send()
+
+    // The city upside down, for the water.
+    g.gl.into(g.mirrored)
+    g.paint_city(v, 1.0)
+    g.gl.settle(g.mirrored)
+    g.gl.into(g.inside)
+    g.paint_city(v, 0.0)
+    g.paint_water(v)
+    // The focus lies on the landmarks; when the city is soft it is on the flakes in front.
+    g.paint_points(v, g.inside.size.to_f32() / reach * 0.5 * part, scene.mix(far - 0.15, far - 0.88, shot.soft))
+    g.gl.settle(g.inside)
+    g.gl.depth(false)
+    g.paint_glow()
+
+    // The room, the ball and the stand that holds it. The table is polished, so the stand is there twice.
+    let table = 2.0 * scene.TABLE
+    let flip = math.Mat4.from_translation(scene.v3(0.0, table, 0.0)).mul(math.Mat4.from_scale(scene.v3(1.0, -1.0, 1.0)))
+    let place = model.w_axis
+    let low = scene.unturn(model, scene.v3(shot.eye.x - place.x, table - shot.eye.y - place.y, shot.eye.z - place.z))
+    g.gl.depth(true)
+    g.gl.into_screen(width, height)
+    g.paint_stand(room.mul(flip).mul(model), model, low, shot.light, 1.0)
+    g.gl.depth(false)
+    g.gl.blend(true)
+    g.gl.use_program(g.draw_room)
+    g.gl.point("uEye", shot.eye)
+    g.gl.set("uLift", [g.hand.pose.x, g.hand.pose.y])
+    g.gl.point("uAhead", ahead)
+    g.gl.point("uRight", right)
+    g.gl.point("uUp", up)
+    g.gl.set("uLight", [shot.light])
+    g.gl.draw(g.screen)
+    g.gl.blend(false)
+    g.gl.depth(true)
+    g.gl.use_program(g.draw_glass)
+    g.gl.matrix("uCamera", camera)
+    g.gl.matrix("uModel", model)
+    g.gl.matrix("uInside", inside)
+    g.gl.point("uEye", see)
+    g.gl.set("uSoft", [shot.soft])
+    g.gl.set("uCut", [std.f32.min(part, 8.0), std.f32.min(part, 8.0)])
+    g.gl.set("uLight", [shot.light])
+    g.gl.show("uCity", 0, g.inside.texture)
+    g.gl.show("uGlow", 1, g.glow_b.texture)
+    g.gl.draw(g.glass)
+    g.paint_stand(camera, model, see, shot.light, 0.0)
+}
+
+/// Fits the canvas to the page and answers its size in pixels.
+fn Globe.measure(mut g: Globe) -> (u32, u32) needs { Js } {
+    // Slow devices get fewer pixels.
+    let sharp: [f64; 5] = [9.0, 1.5, 1.25, 1.0, 0.8]
+    let scale = std.f64.min(Js.number(WINDOW, "devicePixelRatio"), std.f64.min(g.sharpest.to_f64(), sharp[g.level.to_u64()]))
+    let canvas = g.page.canvas
+    let width = std.f64.round(Js.number(canvas, "clientWidth") * scale).to_u32()
+    let height = std.f64.round(Js.number(canvas, "clientHeight") * scale).to_u32()
+    if width != g.page.width || height != g.page.height {
+        Js.put(canvas, "width", width.to_f64())
+        Js.put(canvas, "height", height.to_f64())
+        g.page.width = width
+        g.page.height = height
+    }
+    (width, height)
+}
+
+fn Globe.resize(mut g: Globe, size: u32) needs { Js, WebGl } {
+    if size == g.inside.size { return }
+    if g.inside.size != 0 { for t in [g.inside, g.mirrored, g.glow_a, g.glow_b] { g.gl.drop_target(t) } }
+    g.inside = g.gl.target(size, true)
+    g.mirrored = g.gl.target(size / 2, true)
+    g.glow_a = g.gl.target(size / 4, false)
+    g.glow_b = g.gl.target(size / 4, false)
+}
+
+/// Hands over what Blood computed for this frame: the sea, the fire and the snow on the roofs.
+fn Globe.send(mut g: Globe) needs { WebGl } {
+    scene.bay_picture(g.bay, mut g.sheet)
+    g.gl.numbers(g.sea_map, scene.BAY.to_u32(), g.sheet)
+    let sparks = scene.FIRE * scene.FIRE
+    scene.fire_picture(g.fire, mut g.picture[0..sparks])
+    g.gl.paint(g.fire_map, scene.FIRE.to_u32(), g.picture[0..sparks])
+    if g.frame % 2 == 0 {
+        let share = g.share()
+        scene.snow_picture(mut g.piles, mut g.picture, share)
+        g.gl.paint(g.snow_map, MAP.to_u32(), g.picture)
+    }
+}
+
+/// Flakes for one cell of the map when the snow counts as deep.
+fn Globe.share(g: Globe) -> f32 { g.many.to_f32() * 0.38 / 26000.0 }
+
+/// How the inside of the ball is seen: the camera, the eye, and the part of the picture that the glass shows.
+@derive(Copy)
+struct View { inside: math.Mat4, see: math.Vec3, cut: math.Vec3 }
+
+fn Globe.paint_city(mut g: Globe, v: View, mirror: f32) needs { WebGl } {
+    g.gl.depth(false)
+    g.gl.use_program(g.draw_depth)
+    g.gl.point("uCrop", v.cut)
+    g.gl.draw(g.screen)
+    g.gl.depth(true)
+    g.gl.use_program(g.draw_city)
+    g.gl.matrix("uCamera", v.inside)
+    g.gl.point("uEye", v.see)
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uMirror", [mirror])
+    g.gl.set("uFlag", [scene.flag_light(g.flame_time, g.film)])
+    g.gl.set("uBoats", scene.moorings())
+    g.gl.point("uCruise", scene.cruise(g.flame_time))
+    g.gl.show("uStreet", 0, g.street_map)
+    g.gl.show("uSnow", 1, g.snow_map)
+    g.gl.show("uFire", 2, g.fire_map)
+    g.gl.show("uSea", 3, g.sea_map)
+    g.gl.draw(g.city)
+}
+
+fn Globe.paint_water(mut g: Globe, v: View) needs { WebGl } {
+    let whole = g.inside.size.to_f32()
+    g.gl.use_program(g.draw_water)
+    g.gl.matrix("uCamera", v.inside)
+    g.gl.point("uEye", v.see)
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uSize", [whole, whole])
+    g.gl.show("uMirrored", 0, g.mirrored.texture)
+    g.gl.show("uSea", 1, g.sea_map)
+    g.gl.show("uStreet", 2, g.street_map)
+    g.gl.draw(g.water)
+}
+
+/// Everything small and soft: lamps, smoke, the firework of the film, flakes and drops.
+fn Globe.paint_points(mut g: Globe, v: View, pixel: f32, focus: f32) needs { WebGl } {
+    g.gl.blend(true)
+    g.gl.use_program(g.draw_points)
+    g.gl.matrix("uCamera", v.inside)
+    g.gl.point("uEye", v.see)
+    g.gl.set("uPixel", [pixel])
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uFine", [std.f32.clamp(std.f32.pow(24000.0 / (g.many.to_f32() + 1.0), 0.20), 0.7, 1.15)])
+    g.gl.set("uFocus", [focus])
+    g.gl.set("uKind", [1.0])
+    g.gl.draw(g.lamps)
+    g.gl.set("uKind", [2.0])
+    g.gl.draw(g.smoke)
+    let stars = scene.SPARKS * 4
+    if g.film >= 0.0 && scene.firework(mut g.sheet[0..stars], g.film) {
+        g.gl.set("uKind", [3.0])
+        g.gl.scatter(mut g.sparks, g.sheet[0..stars])
+        g.gl.draw(g.sparks)
+    }
+    g.gl.set("uKind", [0.0])
+    g.gl.scatter(mut g.snow, g.flakes[0..g.many * 4])
+    g.gl.draw(g.snow)
+    g.gl.set("uFine", [1.0])
+    g.gl.scatter(mut g.drops, g.spray)
+    g.gl.draw(g.drops)
+    g.gl.blend(false)
+}
+
+/// Glow around the lights: a small soft copy of the picture, sideways first and then up.
+fn Globe.paint_glow(mut g: Globe) needs { WebGl } {
+    let step = 4.0 / g.inside.size.to_f32()
+    g.gl.use_program(g.draw_blur)
+    g.gl.into(g.glow_a)
+    g.gl.show("uPicture", 0, g.inside.texture)
+    g.gl.set("uStep", [step, 0.0])
+    g.gl.set("uFirst", [1.0])
+    g.gl.draw(g.screen)
+    g.gl.into(g.glow_b)
+    g.gl.show("uPicture", 0, g.glow_a.texture)
+    g.gl.set("uStep", [0.0, step])
+    g.gl.set("uFirst", [0.0])
+    g.gl.draw(g.screen)
+}
+
+fn Globe.paint_stand(mut g: Globe, camera: math.Mat4, model: math.Mat4, eye: math.Vec3, light: f32, under: f32) needs { WebGl } {
+    g.gl.use_program(g.draw_stand)
+    g.gl.matrix("uCamera", camera)
+    g.gl.matrix("uModel", model)
+    g.gl.point("uEye", eye)
+    g.gl.set("uSwing", g.hangs[0..scene.PENDANTS * 2])
+    g.gl.set("uWide", [g.page.wide])
+    g.gl.set("uFocus", [if g.page.writing { 1.0 } else { 0.0 }])
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uGlint", [scene.glint(g.glint, g.film)])
+    g.gl.set("uUnder", [under])
+    g.gl.set("uLight", [light])
+    g.gl.show("uWords", 0, g.words_map)
+    g.gl.draw(g.stand)
+}

@@ -20,8 +20,9 @@ canvas:focus-visible { outline: 2px solid var(--gold); outline-offset: -6px; bor
 #hint { position: fixed; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); margin: 0 auto; padding: 0 20px; max-width: 24em; text-align: center; text-wrap: balance; pointer-events: none; transition: opacity .8s }
 .known #hint, .near #hint, .near #speed, .filmed #hint, .filmed footer { opacity: 0 }
 .near button { background: #050812c0 }
-.failed #hint { inset: 40% 0 auto; color: var(--gold) }
-.failed footer { display: none }
+#failure { display: none; position: absolute; inset: 40% 0 auto; margin: 0 auto; max-width: 24em; padding: 0 20px; text-align: center; color: var(--gold) }
+.failed #failure { display: block }
+.failed #hint, .failed footer { display: none }
 
 footer { transition: opacity .6s; position: fixed; inset: auto 0 0; display: flex; align-items: center; gap: 8px; padding: 0 20px calc(12px + env(safe-area-inset-bottom)); pointer-events: none }
 #speed { transition: opacity .3s; margin: 0 auto 0 0; font-size: 15px; font-variant-numeric: tabular-nums }

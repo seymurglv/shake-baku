@@ -45,7 +45,7 @@ pub fn Mesh.new() -> Mesh { Mesh { verts: [], faces: [] } }
 
 pub fn Mesh.count(m: Mesh) -> u32 { (m.verts.len() / STRIDE).to_u32() }
 
-pub fn Mesh.at(m: Mesh, i: u32) -> V3 {
+pub fn Mesh.at(m: Mesh, i: u32) -> math.Vec3 {
     let k = i.to_u64() * STRIDE
     v3(m.verts[k], m.verts[k + 1], m.verts[k + 2])
 }
@@ -57,7 +57,7 @@ pub fn Mesh.join(mut m: Mesh, other: Mesh) {
     for f in other.faces { m.faces.push(f + base) }
 }
 
-fn Mesh.vertex(mut m: Mesh, p: V3, n: V3, paint: Paint, u: f32, v: f32) {
+fn Mesh.vertex(mut m: Mesh, p: math.Vec3, n: math.Vec3, paint: Paint, u: f32, v: f32) {
     for f in [p.x, p.y, p.z, n.x, n.y, n.z, paint.r, paint.g, paint.b, paint.material, u, v, 1.0] {
         m.verts.push(f)
     }
@@ -70,8 +70,8 @@ fn Mesh.face(mut m: Mesh, a: u32, b: u32, c: u32) {
 }
 
 /// A flat four-sided surface; the corners go around it.
-pub fn Mesh.quad(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, outward: V3, paint: Paint) {
-    let n = b.sub(a).cross(d.sub(a)).unit()
+pub fn Mesh.quad(mut m: Mesh, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, outward: math.Vec3, paint: Paint) {
+    let n = b.sub(a).cross(d.sub(a)).normalize_or_zero()
     if n.dot(outward) < 0.0 { n = n.scale(-1.0) }
     let base = m.count()
     m.vertex(a, n, paint, 0.0, 0.0)
@@ -83,7 +83,7 @@ pub fn Mesh.quad(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, outward: V3, paint: Pa
 }
 
 /// A smooth surface through `shape(u, v)`, both from 0 to 1. Its normals point away from `inside`.
-pub fn Mesh.grid(mut m: Mesh, nu: u32, nv: u32, inside: V3, paint: Paint, shape: (f32, f32) -> V3) {
+pub fn Mesh.grid(mut m: Mesh, nu: u32, nv: u32, inside: math.Vec3, paint: Paint, shape: (f32, f32) -> math.Vec3) {
     let base = m.count()
     let e = std.f32.min(0.002, 0.25 / nu.to_f32())
     for j in 0..=nv {
@@ -93,7 +93,7 @@ pub fn Mesh.grid(mut m: Mesh, nu: u32, nv: u32, inside: V3, paint: Paint, shape:
             let p = shape(u, v)
             let du = shape(std.f32.min(u + e, 1.0), v).sub(shape(std.f32.max(u - e, 0.0), v))
             let dv = shape(u, std.f32.min(v + e, 1.0)).sub(shape(u, std.f32.max(v - e, 0.0)))
-            let n = du.scale(1000.0).cross(dv.scale(1000.0)).unit()
+            let n = du.scale(1000.0).cross(dv.scale(1000.0)).normalize_or_zero()
             if n.dot(p.sub(inside)) < 0.0 { n = n.scale(-1.0) }
             m.vertex(p, n, paint, u * paint.u, v * paint.v)
         }
@@ -109,9 +109,9 @@ pub fn Mesh.grid(mut m: Mesh, nu: u32, nv: u32, inside: V3, paint: Paint, shape:
 }
 
 /// A box standing on `foot`, turned around its vertical axis. `cell` is the size of a window.
-pub fn Mesh.block(mut m: Mesh, foot: V3, w: f32, h: f32, d: f32, angle: f32, cell: f32, paint: Paint) {
-    let x = v3(w * 0.5, 0.0, 0.0).turn(angle)
-    let z = v3(0.0, 0.0, d * 0.5).turn(angle)
+pub fn Mesh.block(mut m: Mesh, foot: math.Vec3, w: f32, h: f32, d: f32, angle: f32, cell: f32, paint: Paint) {
+    let x = turn(v3(w * 0.5, 0.0, 0.0), angle)
+    let z = turn(v3(0.0, 0.0, d * 0.5), angle)
     let up = v3(0.0, h, 0.0)
     let a = foot.sub(x).add(z)
     let b = foot.add(x).add(z)
@@ -128,11 +128,11 @@ pub fn Mesh.block(mut m: Mesh, foot: V3, w: f32, h: f32, d: f32, angle: f32, cel
 }
 
 /// A thin square bar from `a` to `b`.
-pub fn Mesh.bar(mut m: Mesh, a: V3, b: V3, half: f32, paint: Paint) {
-    let way = b.sub(a).unit()
-    let side = way.cross(if std.f32.abs(way.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }).unit()
+pub fn Mesh.bar(mut m: Mesh, a: math.Vec3, b: math.Vec3, half: f32, paint: Paint) {
+    let way = b.sub(a).normalize_or_zero()
+    let side = way.cross(if std.f32.abs(way.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }).normalize_or_zero()
     let up = side.cross(way)
-    let ring: [V3; 4] = [side.add(up), up.sub(side), side.add(up).scale(-1.0), side.sub(up)]
+    let ring: [math.Vec3; 4] = [side.add(up), up.sub(side), side.add(up).scale(-1.0), side.sub(up)]
     for i in 0..4u64 {
         let p = ring[i].scale(half)
         let q = ring[(i + 1) % 4].scale(half)
@@ -141,12 +141,12 @@ pub fn Mesh.bar(mut m: Mesh, a: V3, b: V3, half: f32, paint: Paint) {
 }
 
 /// A turned shape: `profile` is a list of heights and radii from the bottom up, with sharp edges between them.
-pub fn Mesh.lathe(mut m: Mesh, foot: V3, sides: u32, profile: [(f32, f32)], paint: Paint) {
+pub fn Mesh.lathe(mut m: Mesh, foot: math.Vec3, sides: u32, profile: [(f32, f32)], paint: Paint) {
     let top = profile[profile.len() - 1].0
     for k in 1..profile.len() {
         let (y0, r0) = profile[k - 1]
         let (y1, r1) = profile[k]
-        let slope = v3(y1 - y0, r0 - r1, 0.0).unit()
+        let slope = v3(y1 - y0, r0 - r1, 0.0).normalize_or_zero()
         let base = m.count()
         for i in 0..=sides {
             let t = i.to_f32() / sides.to_f32()
@@ -164,7 +164,7 @@ pub fn Mesh.lathe(mut m: Mesh, foot: V3, sides: u32, profile: [(f32, f32)], pain
 }
 
 /// A wall with round ends from `a` to `b`, closed on top.
-pub fn Mesh.pier(mut m: Mesh, a: V3, b: V3, half: f32, h: f32, paint: Paint) {
+pub fn Mesh.pier(mut m: Mesh, a: math.Vec3, b: math.Vec3, half: f32, h: f32, paint: Paint) {
     let middle = a.add(b).scale(0.5)
     m.grid(28, 1, middle.add(v3(0.0, h * 0.5, 0.0)), paint) { u, v => pier_edge(a, b, half, u).add(v3(0.0, v * h, 0.0)) }
     m.grid(28, 1, middle, Paint { material: PLAIN, ..paint }) { u, v =>
@@ -173,8 +173,8 @@ pub fn Mesh.pier(mut m: Mesh, a: V3, b: V3, half: f32, h: f32, paint: Paint) {
     }
 }
 
-fn pier_edge(a: V3, b: V3, half: f32, u: f32) -> V3 {
-    let along = b.sub(a).unit()
+fn pier_edge(a: math.Vec3, b: math.Vec3, half: f32, u: f32) -> math.Vec3 {
+    let along = b.sub(a).normalize_or_zero()
     let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
     let end = if c >= 0.0 { b } else { a }
     end.add(along.scale(c * half)).add(v3(-along.z, 0.0, along.x).scale(s * half))

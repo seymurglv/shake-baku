@@ -19,7 +19,7 @@ pub fn moorings() -> [f32; 14] {
 }
 
 /// The way of the boat that sails: a slow ellipse in front of the city. Answers its place and heading.
-pub fn cruise(time: f32) -> V3 {
+pub fn cruise(time: f32) -> math.Vec3 {
     let (s, c) = std.f32.sin_cos(time * 0.085 + 0.9)
     v3(0.02 + 0.34 * c, std.f32.atan2(-0.075 * c, -0.34 * s), 0.585 + 0.075 * s)
 }
@@ -88,7 +88,7 @@ fn boat(mut m: Mesh, x: f32, z: f32, angle: f32, long: f32, sail: bool) {
 }
 
 /// Someone in a winter coat, `h` tall.
-fn person(mut m: Mesh, foot: V3, h: f32, coat: V3) {
+fn person(mut m: Mesh, foot: math.Vec3, h: f32, coat: math.Vec3) {
     let cloth = Paint { r: coat.x, g: coat.y, b: coat.z, material: PLAIN }
     m.lathe(foot, 7, [(0.0, h * 0.10), (h * 0.08, h * 0.10), (h * 0.10, h * 0.17), (h * 0.55, h * 0.12), (h * 0.76, h * 0.14), (h * 0.82, 0.0)], cloth)
     ball(mut m, foot.add(v3(0.0, h * 0.89, 0.0)), h * 0.095, Paint { r: 0.62, g: 0.42, b: 0.32, material: PLAIN })
@@ -123,7 +123,7 @@ fn gulls(mut m: Mesh) {
 }
 
 /// A flag on a tall pole; its cloth waves in the shader.
-fn flag(mut m: Mesh, foot: V3, h: f32, long: f32) {
+fn flag(mut m: Mesh, foot: math.Vec3, h: f32, long: f32) {
     m.lathe(foot, 8, [(0.0, 0.006), (0.004, 0.006), (0.004, 0.0016), (h, 0.0009)], Paint { r: 0.75, g: 0.74, b: 0.72, material: PLAIN })
     ball(mut m, foot.add(v3(0.0, h, 0.0)), 0.0022, GILT)
     m.grid(18, 8, foot.add(v3(0.0, h, -4.0)), Paint { r: 0.5, g: 0.5, b: 0.5, material: CLOTH }) { u, v =>
