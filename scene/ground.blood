@@ -1,0 +1,92 @@
+namespace scene
+
+// The snow that the globe lies on: a square map of how deep it is pressed. The ball rolls a track into it, throws up
+// a rim on both sides and wipes out what was written there. New snow slowly fills everything again.
+
+/// Cells along a side of the map, and how far it reaches from the middle, in radii of the ball.
+pub const TRACK: u64 = 256
+pub const REACH: f32 = 3.2
+pub const TRACK_CELLS: u64 = TRACK * TRACK
+/// Heights first, then how much of the writing is wiped out.
+pub const TRACK_SIZE: u64 = TRACK_CELLS * 2
+
+const STEP: f32 = 2.0 * REACH / 256.0
+/// The height of untouched snow; the ball sinks into it to a depth of 0.07.
+pub const SNOW_LEVEL: f32 = -0.93
+/// How much height one unit of the picture is.
+const TALL: f32 = 0.16
+
+fn spot_of(i: u64) -> f32 { (i.to_f32() + 0.5) * STEP - REACH }
+
+fn spot_at(x: f32) -> u64 { std.f32.clamp((x + REACH) / STEP, 1.0, 254.0).to_u64() }
+
+/// The ball lies at (`x`, `z`) and moves with this speed.
+pub fn press(mut s: [f32], x: f32, z: f32, speed: f32) {
+    let go = std.f32.min(speed * 0.5, 1.0)
+    for j in spot_at(z - 0.66)..=spot_at(z + 0.66) {
+        for i in spot_at(x - 0.66)..=spot_at(x + 0.66) {
+            let px = spot_of(i) - x
+            let pz = spot_of(j) - z
+            let r2 = px * px + pz * pz
+            let k = j * TRACK + i
+            if r2 < 0.42 { s[TRACK_CELLS + k] = 1.0 }
+            let r = std.f32.sqrt(r2)
+            // Snow is not smooth: the rim breaks into lumps.
+            let lump = 0.6 + 0.8 * hash((k % 9973).to_u32())
+            if r < 0.40 {
+                let ball = -std.f32.sqrt(1.0 - r2) - SNOW_LEVEL
+                s[k] = std.f32.min(s[k], ball)
+            } else if r < 0.58 {
+                let t = (r - 0.40) / 0.18
+                let rim = 0.040 * lump * std.f32.sin(std.f32.PI * std.f32.sqrt(t)) * go
+                if s[k] < rim && s[k] > -0.02 { s[k] += (rim - s[k]) * 0.35 }
+            }
+        }
+    }
+}
+
+/// Lets new snow fall on a quarter of the rows. It fills the track in about half a minute, and the writing sooner.
+pub fn fill(mut s: [f32], turn: u32, dt: f32) {
+    let track = std.f32.exp(-dt * 4.0 * 0.045)
+    let words = std.f32.exp(-dt * 4.0 * 0.9)
+    let j = (turn % 4).to_u64()
+    while j < TRACK {
+        let row = j * TRACK
+        for k in row..row + TRACK {
+            s[k] *= track
+            s[TRACK_CELLS + k] *= words
+        }
+        j += 4
+    }
+}
+
+/// The picture for the graphics card, four bytes for a cell: height, slopes to the right and to the front, and what is
+/// wiped out. Slopes come from the exact heights, because bytes of height would give the light steps.
+pub fn track_picture(s: [f32], mut out: [u8]) {
+    for j in 1..TRACK - 1 {
+        for i in 1..TRACK - 1 {
+            let k = j * TRACK + i
+            let right = (s[k + 1] - s[k - 1]) * (0.5 / STEP)
+            let front = (s[k + TRACK] - s[k - TRACK]) * (0.5 / STEP)
+            out[k * 4] = byte(s[k] / TALL + 0.5)
+            out[k * 4 + 1] = byte(right * 0.5 + 0.5)
+            out[k * 4 + 2] = byte(front * 0.5 + 0.5)
+            out[k * 4 + 3] = byte(s[TRACK_CELLS + k])
+        }
+    }
+}
+
+fn byte(x: f32) -> u8 { std.f32.clamp(x * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+
+test "the ball leaves a track that new snow fills" {
+    let s = Vec.filled<f32>(TRACK_SIZE, 0.0)
+    for i in 0..60u32 { press(mut s, i.to_f32() * 0.02 - 0.6, 0.0, 1.2) }
+    let middle = spot_at(0.0) * TRACK + spot_at(-0.4)
+    assert s[middle] < -0.06
+    assert s[TRACK_CELLS + middle] == 1.0
+    let side = spot_at(0.47) * TRACK + spot_at(-0.4)
+    assert s[side] > 0.003
+    for i in 0..9000u32 { fill(mut s, i, 0.0166) }
+    assert s[middle] > -0.001
+    assert s[TRACK_CELLS + middle] < 0.001
+}

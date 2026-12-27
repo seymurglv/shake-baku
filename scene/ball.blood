@@ -1,0 +1,33 @@
+namespace scene
+
+/// The glass ball.
+pub fn build_glass() -> Mesh {
+    let m = Mesh.new()
+    m.grid(192, 96, math.Vec3.ZERO, Paint { r: 1.0, g: 1.0, b: 1.0, material: PLAIN }) { u, v =>
+        let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
+        let (up, out) = std.f32.sin_cos((v - 0.5) * std.f32.PI)
+        v3(c * out, up, s * out)
+    }
+    m
+}
+
+/// The rock that the city stands on. It fills the lower half of the ball, and a fire burns in it.
+pub fn build_rock() -> Mesh {
+    let m = Mesh.new()
+    let high = std.f32.asin(SEA / 0.985)
+    m.grid(160, 40, math.Vec3.ZERO, Paint { r: 0.1, g: 0.08, b: 0.07, material: ROCK }) { u, v =>
+        let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
+        let (up, out) = std.f32.sin_cos(mix(-std.f32.PI * 0.5, high, v))
+        v3(c * out, up, s * out).scale(0.985)
+    }
+    m
+}
+
+/// A small ball around `at`.
+fn ball(mut m: Mesh, at: math.Vec3, r: f32, paint: Paint) {
+    m.grid(10, 6, at, paint) { u, v =>
+        let (s, c) = std.f32.sin_cos(u * std.f32.TAU)
+        let (up, out) = std.f32.sin_cos((v - 0.5) * std.f32.PI)
+        at.add(v3(c * out * r, up * r, s * out * r))
+    }
+}

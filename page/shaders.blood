@@ -78,7 +78,7 @@ void main() {
     float a = uTime * (.10 + .03 * fract(aKind.y * 1.7)) + aKind.y * 2.4, r = .22 + .16 * fract(aKind.y * 3.3);
     p.y += abs(aPlace.x) * .55 * sin(uTime * 4.4 + aKind.y * 9.) * step(-.2, sin(uTime * .7 + aKind.y * 5.));
     p = about(p, -a) + vec3(cos(a) * r + .05, .04 + .10 * fract(aKind.y * 5.1) + .015 * sin(uTime * .5 + aKind.y), sin(a) * r * .8 + .15);
-  } else if (p.z > shore + .06 && p.y < -.32 && min(abs(p.x + .27), abs(p.x - .33)) > .012) {
+  } else if (kind != 20 && p.z > shore + .06 && p.y < -.32 && min(abs(p.x + .27), abs(p.x - .33)) > .012) {
     // Boats ride on the waves, each in its own time.
     int near = 0;
     for (int i = 1; i < 7; i++) if (distance(p.xz, uBoats[i]) < distance(p.xz, uBoats[near])) near = i;
@@ -104,7 +104,7 @@ void main() {
 }
 
 pub fn city_fragment() -> str {
-    "$HEAD${"""
+    "$HEAD$EMBER${"""
 in vec3 vPlace, vNormal, vPaint, vKind;
 in float vSky;
 uniform vec3 uEye;
@@ -137,6 +137,29 @@ float star(vec2 p, float r) {
 
 void main() {
   if (uMirror > .5 && vPlace.y < SEA) discard;
+  if (vKind.x > 19.5) {
+    if (dot(vPlace, uEye - vPlace) < 0.) discard;
+    // The rock under the city, pressed against the glass: layers of stone, the bay cut open, and the fire in the cracks.
+    vec3 q = normalize(vPlace);
+    float wavy = field(q * 2.2) * 1.5 + field(q * 7.) * .35, layer = q.y * 15. + wavy * 2.2, id = floor(layer), f = fract(layer);
+    vec3 stone = mix(vec3(.030, .026, .030), vec3(.110, .072, .046), hash(vec2(id, 3.)));
+    stone *= (.55 + .6 * field(q * 34.)) * (.55 + .45 * smoothstep(.0, .22, f)) * (.8 + .4 * field(vec3(q.x * 9., q.y * 90., q.z * 9.)));
+    float heat = ember(q, .0, uTime), around_ = ember(q, .22, uTime);
+    vec3 c = stone * (.32 + .5 * smoothstep(-1., -.4, q.y)) + stone * vec3(1., .42, .12) * around_ * 5.;
+    c += fire(heat * .95 + .06 * step(.02, heat)) * smoothstep(.02, .30, heat) * 1.1 + vec3(1., .72, .30) * pow(heat, 3.) * .6;
+    c += vec3(.30, .075, .010) * around_ * .50;
+    // The bay, seen from the side through the glass.
+    float shore = vPlace.z - .22 - .55 * vPlace.x * vPlace.x, bed = SEA - .115 * smoothstep(-.02, .30, shore) - .012 * field(q * 9.);
+    float wet = smoothstep(bed - .002, bed + .002, vPlace.y) * step(0., shore), deep = (SEA - vPlace.y) / .115;
+    vec3 sea = mix(vec3(.012, .085, .115), vec3(.002, .014, .032), smoothstep(.0, .9, deep));
+    sea += vec3(.07, .19, .19) * pow(noise(vec2(vPlace.x * 26. + uTime * .3, vPlace.y * 40. - uTime * .2)), 3.) * (1. - deep) * .7;
+    c = mix(c, sea, wet);
+    c += vec3(.30, .52, .58) * smoothstep(.005, .0, abs(vPlace.y - SEA + .002)) * step(0., shore) * .5;
+    // Snow lies on the edge of the land.
+    c = mix(c, vec3(.34, .40, .52), smoothstep(SEA - .016 - .014 * field(q * 14.), SEA - .008, vPlace.y) * step(shore, 0.));
+    color = vec4(sqrt(clamp(c, 0., 1.)), clamp(heat * 1.1, 0., 1.) * (1. - wet));
+    return;
+  }
   vec3 n = normalize(vNormal), p = vPlace, base = vPaint, eye = normalize(uEye - p);
   int kind = int(vKind.x + .5);
   vec2 uv = vKind.yz;

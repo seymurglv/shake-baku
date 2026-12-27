@@ -1,26 +1,36 @@
 namespace page
 
-// The shaders of what is outside the ball: the room, the table, the stand and the glass itself.
+// The shaders of what is outside the ball: the night over the Caspian, the snow and the glass itself.
 
-const ROOM: str = """
-const vec3 KEY = vec3(-.5494, .6193, .5608);
-// A soft lamp with square edges around the direction `to`, seen along `d`.
-float softbox(vec3 d, vec3 to, vec2 size, float soft) {
-  float k = dot(d, to);
-  if (k < .05) return 0.;
-  vec3 side = normalize(cross(vec3(0, 1, 0), to));
-  vec2 q = abs(vec2(dot(d, side), dot(d, cross(to, side))) / k);
-  vec2 e = smoothstep(size + soft, size - soft, q);
-  return e.x * e.y;
+/// The fire in the rock, as the ball wears it: `q` is a direction in the space of the ball.
+pub const EMBER: str = """
+float field(vec3 q) {
+  vec2 a = q.xy * 1.7 + q.z * 2.3, b = q.zy * 1.9 - q.x * 1.7;
+  return noise(a) * .5 + noise(b + 7.) * .5;
 }
-// The studio around the globe: a large lamp above on the left, a cold strip on the right, a warm one behind, dark between.
-vec3 studio(vec3 d, float rough) {
-  vec3 c = mix(vec3(.010, .013, .022), vec3(.034, .046, .074), smoothstep(-.1, 1., d.y));
-  c += vec3(.075, .036, .015) * smoothstep(.12, -.75, d.y);
-  float wide = 1. / (1. + rough * 1.6);
-  c += vec3(1., .925, .82) * 2.5 * wide * softbox(d, KEY, vec2(.46, .32), .035 + rough);
-  c += vec3(.50, .70, 1.) * 1.15 * wide * softbox(d, normalize(vec3(.93, .16, .33)), vec2(.075, .80), .03 + rough * .6);
-  c += vec3(1., .74, .46) * .75 * wide * softbox(d, normalize(vec3(.35, .55, -.75)), vec2(.55, .12), .06 + rough);
+// Cracks in the rock: wide ones and a net of fine ones between them, brighter towards the bottom.
+float ember(vec3 q, float soft, float time) {
+  vec3 w = q + .22 * vec3(field(q * 3.1), field(q.yzx * 2.7), field(q.zxy * 2.9)) - .11;
+  float a = abs(field(w * 2.6) - .5) * 2., b = abs(field(w * 6.3 + 3.) - .5) * 2.;
+  float wide = smoothstep(.20 + soft, .0, a), fine = smoothstep(.13 + soft, .0, b);
+  float beat = .72 + .28 * sin(time * 1.3 + field(q * 2.) * 14.);
+  float low = smoothstep(-.44, -.80, q.y);
+  return (wide * (.55 + .75 * low) + fine * .42 * low) * beat * smoothstep(-.45, -.55, q.y);
+}
+
+"""
+
+const WORLD: str = """
+const vec3 MOON = vec3(-.2990, .0735, -.9514);
+const vec3 FIRE = vec3(1., .43, .115);
+float cloud(vec2 p) { return noise(p) * .5 + noise(p * 2.1 + 3.) * .27 + noise(p * 4.3 + 9.) * .15 + noise(p * 8.7) * .08; }
+// The sky along `d`, without its small things.
+vec3 air(vec3 d) {
+  float h = max(d.y, 0.), m = max(dot(d, MOON), 0.);
+  vec3 c = mix(vec3(.022, .044, .092), vec3(.0034, .0078, .0270), smoothstep(.0, .30, h));
+  c = mix(c, vec3(.0014, .0032, .0120), smoothstep(.2, 1., h));
+  c += vec3(.088, .040, .020) * exp(-h * 21.) * (.35 + .65 * smoothstep(-.2, .7, d.x));
+  c += vec3(.20, .25, .36) * (pow(m, 45.) * .13 + pow(m, 700.) * .60);
   return c;
 }
 vec3 film(vec3 c) {
@@ -35,472 +45,216 @@ pub fn world_vertex() -> str {
 #version 300 es
 precision highp float;
 layout(location=0) in vec3 aPlace;
-layout(location=1) in vec3 aNormal;
-layout(location=2) in vec3 aPaint;
-layout(location=3) in vec3 aKind;
-layout(location=4) in float aHang;
 uniform mat4 uCamera;
-uniform vec2 uSwing[28];
-out vec3 vPlace, vNormal, vPaint, vKind;
-void main() {
-  vPlace = aPlace; vNormal = aNormal; vPaint = aPaint; vKind = aKind;
-  if (aHang > 1.5) {
-    // A pendant swings around its hook.
-    int i = int(aHang - 1.5);
-    float turn = (float(i) + .5) * .22439948;
-    vec3 out_ = vec3(sin(turn), 0., cos(turn)), side = vec3(out_.z, 0., -out_.x);
-    vec3 hook = out_ * .996 + vec3(0., -.709, 0.), p = aPlace - hook;
-    vec2 a = uSwing[i];
-    vec3 way = side * sin(a.x) + out_ * sin(a.y);
-    float stand = sqrt(max(1. - dot(way, way), .05));
-    vPlace = hook + p + way * -p.y + vec3(0., p.y * (stand - 1.), 0.) + vec3(0., dot(p, way), 0.);
-    vNormal = normalize(aNormal - way * aNormal.y + vec3(0., dot(aNormal, way), 0.));
-  }
-  gl_Position = uCamera * vec4(vPlace, 1);
-}
+out vec3 vPlace;
+void main() { vPlace = aPlace; gl_Position = uCamera * vec4(aPlace, 1); }
 
 """
 }
 
-/// The room behind and the table. Its alpha lets the globe upside down, drawn before, show through the polish.
-pub fn room_fragment() -> str {
-    "$HEAD$ROOM${"""
+/// A rectangle behind everything else.
+pub fn far_vertex() -> str {
+    """
+#version 300 es
+layout(location=0) in vec2 aPlace;
+out vec2 vAt;
+void main() { vAt = aPlace; gl_Position = vec4(aPlace, .99999, 1); }
+
+"""
+}
+
+/// The night behind the globe and the snow under it.
+pub fn shore_fragment() -> str {
+    "$HEAD$EMBER$WORLD${"""
 in vec2 vAt;
-uniform vec3 uEye;
-uniform vec2 uLift;
-uniform vec3 uAhead, uRight, uUp;
-uniform float uLight;
-out vec4 color;
-float grain(vec2 p) {
-  // Year rings cut lengthwise: long lines that part around a knot.
-  p.y += .10 * sin(p.x * 1.3 + 1.) + .05 * noise(p * vec2(1.6, 3.));
-  float ring = p.y * 13. + 1.6 * noise(p * vec2(.7, 4.));
-  float line = .5 + .5 * sin(ring * 6.2832);
-  float fibre = noise(vec2(p.x * 7., p.y * 260.)), pore = smoothstep(.72, .95, noise(vec2(p.x * 16., p.y * 420.)));
-  return .62 + .20 * line * line + .34 * fibre - .30 * pore;
-}
-void main() {
-  vec3 d = normalize(uAhead + uRight * vAt.x + uUp * vAt.y);
-  // A dark room: midnight blue above, a breath of burgundy low on the right, lamps far out of focus.
-  vec3 c = mix(vec3(.0030, .0042, .0085), vec3(.0060, .0098, .0210), smoothstep(-.25, .5, d.y));
-  c += vec3(.0100, .0140, .0260) * exp(-dot(d.xy - vec2(-.05, .02), d.xy - vec2(-.05, .02)) * 14.);
-  c += vec3(.0085, .0010, .0028) * exp(-dot((d.xy - vec2(.30, -.10)) * vec2(3.2, 5.), (d.xy - vec2(.30, -.10)) * vec2(3.2, 5.)));
-  for (int i = 0; i < 18; i++) {
-    float k = float(i);
-    vec2 at = vec2(hash(vec2(k, 3.)) * 1.3 - .65, hash(vec2(k, 8.)) * .30 - .10);
-    float r = length(d.xy - at), size = .016 + .022 * hash(vec2(k, 5.));
-    float disc = smoothstep(size, size * .80, r) * (.65 + .35 * smoothstep(size * .4, size, r));
-    c += mix(vec3(.020, .0105, .0040), vec3(.0060, .0085, .0150), step(.6, hash(vec2(k, 1.)))) * disc * .34;
-  }
-  float a = 1.;
-  if (d.y < -.001) {
-    float t = (-1.17 - uEye.y) / d.y;
-    vec3 p = uEye + d * t;
-    float lift = uLift.y, r = length(p.xz - vec2(uLift.x, 0.));
-    float wood = grain(p.xz * .8 + 3.);
-    float near = exp(-max(length(p.xz) - 1., 0.) * .55);
-    vec3 table = vec3(.0300, .0135, .0070) * wood * (.16 + .95 * near);
-    // The key lamp lies on the polish as a broad soft sheen that the grain breaks up a little.
-    vec3 n = normalize(vec3((wood - .7) * .012, 1., (wood - .7) * .02)), back = reflect(d, n);
-    float edge = .04 + .96 * pow(1. - max(dot(-d, n), 0.), 5.);
-    table += studio(back, .28) * edge * .22;
-    // Gold gives a little of its warmth back, and the ball gathers the key light on the far side.
-    table += vec3(.050, .025, .0085) * wood * exp(-max(r - 1.12, 0.) * 5.) * exp(-lift * 3.);
-    vec2 k = p.xz - vec2(uLift.x + 1.30 + lift, -.55);
-    table += vec3(.030, .024, .021) * wood * exp(-dot(k * vec2(1.7, 3.0), k * vec2(1.7, 3.0)));
-    table += vec3(.0110, .0065, .0040) * wood * exp(-pow(length(k * vec2(1.2, 1.9)) - .72, 2.) * 26.);
-    // The shadow: dark where the foot touches, wider and softer when the globe is lifted.
-    float s = length((p.xz - vec2(uLift.x + .10 + lift * .7, -.10 - lift * .6)) * vec2(.94, 1.));
-    table *= 1. - .80 * smoothstep(1.42 + lift, 1.02 - lift, s) * (1. - .45 * min(lift * 2., 1.));
-    table *= 1. - .90 * smoothstep(1.150 + lift * .6, 1.108 - lift * .8, r) * exp(-lift * 5.);
-    float far = smoothstep(7.5, 1.4, length(p.xz));
-    c = mix(c, table, far);
-    a = 1. - far * (.10 + .50 * edge) * smoothstep(2.6, 1.0, r);
-  }
-  color = vec4((film(c * 1.35) + (hash(gl_FragCoord.xy) - .5) / 255.) * uLight, a);
-}
-
-"""}"
-}
-
-pub fn stand_fragment() -> str {
-    "$HEAD$ROOM${"""
-in vec3 vPlace, vNormal, vPaint, vKind;
-uniform vec3 uEye;
+uniform vec3 uEye, uAhead, uRight, uUp, uBall;
 uniform mat4 uModel;
-uniform vec2 uSwing[28];
-uniform float uFocus, uTime, uWide, uGlint, uUnder, uLight;
-uniform sampler2D uWords;
+uniform float uTime, uLight, uReveal, uFocus, uFire;
+uniform vec3 uSheet;
+uniform sampler2D uWords, uTrack;
 out vec4 color;
+const float LEVEL = -.93;
 
-// The distance to an eight-pointed star of size .3535 in a cell from -.5 to .5; its points touch the next star.
-float star(vec2 p) {
-  p = abs(p);
-  return min(max(p.x, p.y), (p.x + p.y) * .7071) - .3535;
-}
-// The distance to a pointed arch: half as wide as `w`, straight from `low` to 0 and `rise` high above that.
-float arch(vec2 p, float w, float low, float rise) {
-  float r = (rise * rise + w * w) / (2. * w);
-  float top = length(vec2(abs(p.x) + r - w, max(p.y, 0.))) - r;
-  return max(top, low - p.y);
-}
-float line(float d, float w) { float f = fwidth(d) * .8; return smoothstep(w + f, w - f, abs(d)); }
-float fill(float d) { float f = fwidth(d) * .8; return smoothstep(f, -f, d); }
+float hills(float a) { return .012 + .030 * noise(vec2(a * 3.1, 1.)) * smoothstep(-.10, .55, a) + .012 * noise(vec2(a * 11., 4.)) * smoothstep(-.2, .4, a) + .010 * smoothstep(-.55, -1.2, a); }
 
-// Where a point of the drum lies in its cell, one of 28, in globe units from the foot of the arch.
-vec2 cell_of(vec2 at, float foot) {
-  float cell = at.x * 4.45634;
-  return vec2(abs(cell) > 13.5 ? cell - sign(cell) * 14. : fract(cell + .5) - .5, 0.) * .2145 + vec2(0., at.y - foot);
-}
-// Half a pomegranate of size 1: x is gold, y is red skin, z the light in its seeds.
-vec3 pomegranate(vec2 p) {
-  float body = length(p - vec2(0., -.16)) - .62;
-  float crown = max(max(abs(p.x) - .13 - .55 * (p.y - .42), .40 - p.y), p.y - .64 - .26 * abs(cos(p.x * 9.)));
-  float cut = length((p - vec2(.05, -.16)) * vec2(1.45, 1.)) - .46;
-  vec2 q = p * 6.2;
-  q.x += .5 * mod(floor(q.y), 2.);
-  vec2 f = fract(q) - .5;
-  float seed = smoothstep(.50, .22, length(f)) * step(cut, -.03) * (.6 + .5 * hash(floor(q)));
-  float gold = max(max(line(body, .045), line(cut, .030)), smoothstep(.03, -.03, crown));
-  return vec3(gold, step(body, 0.) * step(0., cut), seed);
-}
-// A buta, the drop with a bent tip that grows on every carpet from here. Its size is about 1.
-float buta(vec2 p) {
-  float bend = smoothstep(-.1, .95, p.y);
-  p.x += .42 * bend * bend;
-  float w = .40 * sqrt(max(1. - pow(max((p.y + .1) / 1.02, 0.), 1.25), 0.));
-  return p.y < -.1 ? length(p + vec2(0., .1)) - .40 : abs(p.x) - w;
-}
-// Filigree: a scroll with smaller curls that branch off to both sides. Distance to its thread.
-float scroll(vec2 p) {
-  float wave = p.y - .30 * sin(p.x * 3.1416), d = abs(wave) * .72;
-  float i = floor(p.x), way = mod(i, 2.) < .5 ? 1. : -1.;
-  vec2 c = vec2(fract(p.x) - .5, p.y * way + .12);
-  float a = atan(c.y, c.x), r = length(c);
-  return min(d, abs(r - .055 * (a + 3.9)) + step(.40, r) * .3);
-}
-
-// What stands out of the enamel on the collar: the height of the metal, and in y whether it is enamel.
-vec2 collar(vec2 at) {
-  vec2 p = cell_of(at, -.607);
-  float d = arch(p, .082, -.066, .080);
-  float metal = smoothstep(.0045, .0005, abs(d - .0035)) * .0042 + smoothstep(.0020, .0, abs(d - .0110)) * .0018;
-  if (d < 0.) {
-    // Guilloche: waves cut by an engine around the stone, seen through the enamel.
-    float r = length(p * vec2(1.25, 1.) - vec2(0., -.012)), a = atan(p.x, p.y + .012);
-    float cut = sin(a * 48. + 3.0 * sin(r * 260.)) * smoothstep(.02, .045, r);
-    float ring = smoothstep(.0016, .0, abs(r - .0555)) * .0012;
-    return vec2(cut * .00040 + ring - .0025, 1. - smoothstep(.0008, .0, abs(r - .0555)));
+vec3 night(vec3 d) {
+  vec3 c = air(d);
+  float a = d.x / -d.z, h = d.y / -d.z;
+  // Stars, thin clouds that the moon lights from behind, and the moon.
+  vec2 g = vec2(a, h) * 95., id = floor(g), f = fract(g) - .5;
+  float s = hash(id);
+  if (s > .84) {
+    vec2 off = (vec2(hash(id + 3.), hash(id + 7.)) - .5) * .7;
+    float bright = pow(hash(id + 11.), 5.) * (.7 + .3 * sin(uTime * (1. + s * 3.) + s * 90.));
+    c += vec3(.80, .88, 1.) * exp(-dot(f - off, f - off) * 95.) * bright * 2.4 * smoothstep(.02, .16, h);
   }
-  // Between the panels: a star of turquoise in a gold rim, and filigree on oxidised ground.
-  vec2 c = vec2(.10725 - abs(p.x), p.y + .012) / .046;
-  float s = star(c);
-  if (s < .06) return vec2(smoothstep(.055, .0, abs(s)) * .0030 - (s < 0. ? .0010 : 0.), s < -.03 ? 2. : 0.);
-  float thread = smoothstep(.13, .02, scroll(vec2(p.y * 34. + 2., (.10725 - abs(p.x)) * 40.)));
-  return vec2(metal + thread * .0011 * step(.0150, d), 0.);
-}
-// How far the carving stands out at a turn and a height.
-float relief(vec2 at, int kind) {
-  if (kind == 5) return collar(at).x;
-  if (kind == 4) {
-    vec2 p = cell_of(at, -.822);
-    float d = arch(p, .079, -.082, .086);
-    float h = smoothstep(.012, .0, abs(d - .006)) * .006;
-    if (d < 0.) {
-      vec2 f = fract(p / .0395 + vec2(.5, 1.)) - .5;
-      float hub = max(max(abs(f.x), abs(f.y)), (abs(f.x) + abs(f.y)) * .7071) - .17;
-      return h + smoothstep(.09, .0, min(abs(star(f)), abs(hub))) * .0030;
-    }
-    vec2 c = (vec2(abs(p.x) - .078, p.y - .072)) / .040;
-    return h + smoothstep(.05, -.03, star(c)) * .004 - smoothstep(.06, .0, abs(star(c * 2.1))) * .003;
+  float veil = cloud(vec2(a * 2.2 + uTime * .006, h * 9.));
+  float m = max(dot(d, MOON), 0.);
+  c += (vec3(.013, .019, .034) + vec3(.34, .37, .44) * pow(m, 70.) * .55) * smoothstep(.45, .85, veil) * smoothstep(.0, .10, h) * .8;
+  float disc = length(d - MOON);
+  if (disc < .05) {
+    vec2 q = (d - MOON).xy * 30.;
+    float sea = .42 + .78 * smoothstep(.25, .72, cloud(q * 1.9 + 4.));
+    c = mix(c, vec3(1.5, 1.42, 1.25) * sea * (1. - .25 * dot(q, q)), smoothstep(.0365, .0345, disc));
   }
-  if (kind == 3) {
-    vec2 q = vec2(at.x / 2.08 + .5, (-at.y - .950) / .117);
-    if (q.x > 0. && q.x < 1. && q.y > 0. && q.y < 1.) { vec2 w = texture(uWords, q).rg; return w.g * .0030 + w.r * .0010; }
-  }
-  return 0.;
-}
-vec3 carve(vec3 n, vec2 at, int kind) {
-  float e = max(kind == 3 ? .00045 : .0006, fwidth(at.y) * .7), h = relief(at, kind);
-  vec3 side = normalize(vec3(cos(at.x), 0., -sin(at.x))), up = normalize(cross(n, side));
-  if (up.y < 0.) up = -up;
-  vec2 slope = vec2(relief(at + vec2(e, 0.), kind) - h, relief(at + vec2(0., e), kind) - h) / e;
-  return normalize(n - side * clamp(slope.x, -3., 3.) - up * clamp(slope.y, -3., 3.));
+  return c;
 }
 
-// A cut stone. The look enters through a facet, is thrown around between the facets below and leaves towards the lamps.
-vec3 jewel(vec2 at, vec3 n, vec3 v, mat3 frame, vec3 dye, float k) {
-  mat3 room = mat3(uModel) * frame;
-  vec3 d = refract(-v * frame, n * frame, 1. / 1.76), p = vec3(at, .25), got = vec3(0.);
-  float through = 1., far = 0.;
-  for (int i = 0; i < 5; i++) {
-    // Below the girdle: eight facets that meet in a point, above it the table.
-    float t = d.z > 0. ? (.46 - p.z) / d.z : 9.;
-    vec3 wall = vec3(0., 0., 1.);
-    for (int j = 0; j < 8; j++) {
-      float a = (float(j) + .5) * .7854 + k * .05;
-      vec3 side = normalize(vec3(cos(a) * .86, sin(a) * .86, -1.));
-      float go = dot(side, d);
-      if (go > .0001) { float s = (.655 - dot(side, p)) / go; if (s < t) { t = max(s, .001); wall = side; } }
-    }
-    p += d * t; far += t;
-    vec3 dim = pow(dye, vec3(far * .85));
-    if (wall.z > .5) {
-      vec3 leave = refract(d, vec3(0., 0., -1.), 1.76);
-      if (dot(leave, leave) > .1) { got += through * dim * studio(room * leave, .04) * .92; through *= .10; }
-      d = reflect(d, wall);
-    } else {
-      // Most is thrown back; what slips out below finds the gold of the setting.
-      float slip = smoothstep(.57, .95, dot(d, wall));
-      got += through * dim * slip * vec3(.30, .16, .07) * .22;
-      through *= 1. - .75 * slip;
-      d = reflect(d, wall);
+// The far shore with its lamps, a little out of focus, and the sea with the way of the moon on it.
+vec3 far(vec3 d) {
+  float a = d.x / -d.z, h = d.y / -d.z, top = hills(a);
+  vec3 c = night(d);
+  if (h < .0) {
+    float deep = -h, wave = noise(vec2(a * 40. / (deep * 14. + .12), 3. / (deep + .010) + uTime * .5)) - .5;
+    float fine = noise(vec2(a * 190. / (deep * 14. + .2), 9. / (deep + .008) - uTime * .8)) - .5;
+    vec3 back = air(normalize(vec3(d.x, deep * .7 + .012 + wave * .035, d.z)));
+    c = back * .55 + vec3(.003, .007, .014);
+    float way = MOON.x / -MOON.z, spread = .030 + deep * .75;
+    float path = exp(-pow((a - way) / spread, 2.));
+    c += vec3(1., .96, .86) * path * smoothstep(.02, .36, wave + fine * .8 + .08) * .75;
+  }
+  float e = .0022;
+  c = mix(c, mix(vec3(.007, .012, .026), vec3(.020, .026, .044), smoothstep(top - .02, top, h)), smoothstep(top + e, top - e, h) * smoothstep(-e, e, h));
+  if (h < .06 && h > -.20) {
+    for (int i = 0; i < 30; i++) {
+      float k = float(i), x = -1.3 + 2.6 * hash(vec2(k, 3.)), near = hash(vec2(k, 9.));
+      x = mix(x, abs(x), .55);
+      float y = hills(x) * (.10 + .70 * hash(vec2(k, 5.))), size = .0045 + .0075 * near;
+      vec3 tint = mix(vec3(1., .46, .13), vec3(1., .74, .42), hash(vec2(k, 2.)));
+      float on = .75 + .25 * sin(uTime * (.4 + near) + k * 5.);
+      float r = length(vec2(a - x, h - y));
+      c += tint * smoothstep(size, size * .72, r) * (.55 + .45 * smoothstep(size * .3, size, r)) * .62 * on;
+      if (h < 0.) c += tint * exp(-pow((a - x + .006 * (noise(vec2(h * 420. + uTime * 1.5, k)) - .5) * 2.4) / size, 2.)) * exp(h * 24.) * .20 * on;
     }
   }
-  vec3 c = got * 1.75 + dye * dye * .010;
-  float edge = .07 + .93 * pow(1. - max(dot(n, v), 0.), 5.);
-  return c + studio(mat3(uModel) * reflect(-v, n), .015) * edge;
+  return c;
 }
 
-// Dark places under what stands out.
-float under(float y) {
-  float d = 1.;
-  d *= 1. - .75 * smoothstep(.030, .0, abs(y + .728)) * step(y, -.712);
-  d *= 1. - .55 * smoothstep(.020, .0, -.936 - y) * step(y, -.936);
-  d *= 1. - .60 * smoothstep(.014, .0, y + 1.076) * step(-1.076, y);
-  d *= 1. - .60 * smoothstep(.018, .0, abs(y + 1.092)) * step(y, -1.090);
-  d *= 1. - .45 * smoothstep(.022, .0, y + .912) * step(-.912, y);
-  return d * smoothstep(-1.176, -1.158, y);
+// What is written in the snow: how deep, and how high the rim. The sheet lies in front of the globe.
+vec2 sheet(vec2 p) { return vec2(p.x / uSheet.x + .5, (p.y - uSheet.y) / uSheet.z); }
+vec2 written(vec2 p, float lod) {
+  vec2 at = sheet(p);
+  if (at.x < 0. || at.x > 1. || at.y < 0. || at.y > 1.) return vec2(0.);
+  vec2 w = textureLod(uWords, at, lod).rg;
+  float shown = smoothstep(uReveal, uReveal - .05, at.x);
+  return w * shown;
+}
+float carved(vec2 p, float lod) { vec2 w = written(p, lod); return .009 * max(w.y - w.x, 0.) - .060 * w.x; }
+vec4 track(vec2 p) {
+  vec2 far_ = abs(p) / 3.2;
+  return mix(texture(uTrack, p / 6.4 + .5), vec4(.502, .502, .502, 0.), smoothstep(.90, .97, max(far_.x, far_.y)));
+}
+float dune(vec2 p) { return .085 * (noise(p * .55 + 4.) - .5) * smoothstep(.9, 2.6, length(p)) + .030 * noise(p * 1.7) * smoothstep(1., 3., length(p)); }
+
+float height(vec2 p, float low) {
+  vec4 t = track(p);
+  return low + (t.r - .502) * .16 + carved(p, 1.) * (1. - t.a);
 }
 
 void main() {
-  vec3 n = normalize(vNormal), v = normalize(uEye - vPlace);
-  if (dot(n, v) < 0.) n = -n;
-  vec3 base = vPaint, glow = vec3(0);
-  float turn = atan(vPlace.x, vPlace.z), y = vPlace.y;
-  int kind = int(vKind.x + .5);
-  float metal = kind == 1 || kind == 2 || kind == 5 || kind >= 8 ? 1. : 0., rough = .05, dark = under(y), coat = 0.;
-  vec3 out_ = normalize(vec3(vPlace.x, 0., vPlace.z)), side = vec3(out_.z, 0., -out_.x);
-  float close = smoothstep(.0016, .0004, length(fwidth(vPlace)));
-
-  if (kind == 6) {
-    vec3 up = normalize(vec3(-out_.x * .12, 1., -out_.z * .12));
-    vec3 c = jewel(vKind.yz, n, v, mat3(side, up, normalize(cross(side, up))), base, floor(turn * 4.45634 + .5));
-    c *= mix(.55, 1., smoothstep(1.04, .80, length(vKind.yz)));
-    // A glint goes around the collar and wakes the stones one after the other.
-    float wake = exp(-pow((turn - uGlint) * 5., 2.));
-    c += c * 1.6 * wake;
-    color = vec4(film(c * 1.25) * uLight, 1);
-    return;
-  }
-  if (kind == 7) {
-    float i = floor(vKind.y + .5);
-    vec3 axis = vec3(sin((i + .5) * .22439948), 0., cos((i + .5) * .22439948)) * .996;
-    vec2 q = vec2(dot(vPlace - axis, side), y + .7495) / vec2(.0125, .0190);
-    vec3 c = jewel(q * .85, n, v, mat3(side, vec3(0, 1, 0), out_), base, i);
-    // Light from the windows of the drum comes through from behind.
-    c += base * vec3(.34, .10, .05) * (.25 + .75 * smoothstep(.4, -.8, q.y)) * .55;
-    c += c * 2.2 * exp(-pow((turn - uGlint) * 5., 2.));
-    color = vec4(film(c * 1.25) * uLight, 1);
-    return;
-  }
-
-  vec3 sleek = n;
-  if (kind == 3 || kind == 4 || kind == 5) n = carve(n, vec2(turn, y), kind);
-  if (kind == 0 || kind == 4) {
-    // Walnut: long wavy fibres and fine pores under lacquer.
-    float flow_ = y * 260. + 7. * noise(vec2(turn * 5., y * 26.)), fibre = noise(vec2(turn * 9., flow_ * .55));
-    float ring = .5 + .5 * sin(y * 210. + 5. * noise(vec2(turn * 3., y * 30.)));
-    base *= .30 + .50 * fibre + .34 * ring;
-    base *= 1. - .30 * smoothstep(.66, .92, noise(vec2(turn * 70., y * 1100.)));
-    coat = kind == 0 ? 1. : .35;
-  }
-  if (kind == 0) {
-    // A brass line and a row of butas let into the wood of the foot.
-    float inlay = 0.;
-    if (y > -1.166 && y < -1.140) {
-      vec2 p = vec2((fract(turn * 13.36902) - .5) * .0840, y + 1.1555) / .0095;
-      float b = buta(p);
-      inlay = max(line(b, .07), fill(length(p + vec2(0., .1)) - .13));
-      vec2 between = vec2(abs(p.x) - 4.42, p.y - .1);
-      inlay = max(inlay, fill(abs(between.x) + abs(between.y) - .30));
-    }
-    base = mix(base, vec3(.80, .52, .22), inlay);
-    metal = inlay; rough = mix(.05, .16, inlay);
-  }
-  if (kind == 3) {
-    // The band: deep enamel over fine engraving, thin gold lines, stars at the sides and the inscription in front.
-    float wave = sin(turn * 420. + 2.6 * sin(y * 330.)), cut = wave * close;
-    base *= 1. + .32 * cut;
-    float gilt = max(line(y + .9640, .0011), line(y + 1.0655, .0011));
-    vec2 q = vec2(abs(turn) - 1.03, y + 1.0085) / .092;
-    float blue = 0.;
-    if (q.x > 0.) {
-      vec2 c = vec2(fract(q.x) - .5, q.y);
-      float s = star(c);
-      gilt = max(gilt, line(s, .022));
-      gilt = max(gilt, line(star(c * 1.9), .030));
-      blue = fill(star(c * 1.9)) * step(0., star(c * 4.2));
-      gilt = max(gilt, fill(star(c * 4.2)));
-      gilt = max(gilt, line(abs(c.x) - .5, .012) * smoothstep(.10, .13, abs(c.y)) * step(abs(c.y), .52));
-    }
-    base = mix(base, vec3(.010, .150, .165), blue);
-    vec2 at = vec2(turn / 2.08 + .5, (-y - .950) / .117);
-    float red = 0.;
-    if (at.x > 0. && at.x < 1. && at.y > 0. && at.y < 1.) {
-      // Letters of ruby enamel in raised gold rims, with their shadow on the band.
-      vec2 word = texture(uWords, at).rg;
-      vec2 fallen = texture(uWords, at + vec2(-.0016, -.034)).rg;
-      base *= 1. - .70 * max(fallen.r, fallen.g) * (1. - max(word.r, word.g));
-      red = word.r;
-      gilt = max(gilt * (1. - red), word.g);
-    }
-    // A pomegranate on each side, and a branch with leaves up to the stars.
-    float from = min(uWide * 1.04 + .085, .985);
-    vec2 g = vec2(abs(turn) - from, y + 1.0085) / .044;
-    if (abs(g.x) < 1.) {
-      vec3 fruit = pomegranate(g);
-      gilt = max(gilt, fruit.x);
-      red = max(red, max(fruit.y * .45, fruit.z));
-    } else if (g.x > 0. && abs(turn) < 1.015) {
-      float bend = .34 * sin(g.x * 1.7);
-      gilt = max(gilt, line(g.y - bend, .035));
-      vec2 leaf = vec2(fract(g.x / .924) - .5, (g.y - bend) * (mod(floor(g.x / .924), 2.) < .5 ? 1. : -1.) - .28) * vec2(.924, 1.);
-      leaf = mat2(.8, .6, -.6, .8) * leaf;
-      gilt = max(gilt, smoothstep(.03, -.03, length(leaf * vec2(1., 2.3)) - .25));
-    }
-    base = mix(base, vec3(.235, .0050, .0190) * (1. + .22 * cut), red);
-    glow += vec3(.16, .003, .011) * red * .30;
-    if (uFocus > 0. && at.x > .04 && at.x < .96) glow += vec3(.34, .20, .09) * uFocus * smoothstep(.05, .0, abs(at.y - .90));
-    base = mix(base, vec3(.97, .68, .32), gilt);
-    metal = gilt; coat = 1. - gilt; rough = mix(.02, .09, gilt);
-  }
-  if (kind == 4) {
-    float cell = turn * 4.45634;
-    vec2 p = cell_of(vec2(turn, y), -.822);
-    float d = arch(p, .079, -.082, .086);
-    vec2 g = p / .0395 + vec2(0., .5);
-    vec2 f = fract(g + .5) - .5;
-    float s = star(f), hub = max(max(abs(f.x), abs(f.y)), (abs(f.x) + abs(f.y)) * .7071) - .17;
-    float wood = max(max(line(s, .040), line(hub, .032)), d > -.0035 ? 1. : 0.);
-    if (d < 0.) {
-      // Coloured glass between thin strips of wood; the lamp stands low in the middle of the drum.
-      vec3 pane = s > 0. ? vec3(.82, .40, .105) : vec3(.46, .030, .050);
-      if (hub < 0.) pane = vec3(.95, .66, .30);
-      float id = hash(floor(g + .5) + floor(cell + .5) * 7.);
-      pane = s > 0. && id > .72 ? vec3(.050, .27, .27) : pane * (.75 + .5 * id);
-      vec2 low = p + vec2(0., .035);
-      float lamp = exp(-dot(low, low) * 330.) * 1.10 + .050;
-      float blown = .74 + .45 * noise(p * 160. + id * 9.);
-      glow += pane * lamp * blown * (1. - wood) * (.92 + .05 * sin(uTime * 1.3 + cell * 2.)) * .56;
-      base = mix(vec3(.02, .006, .004), base * 1.25, wood);
-      coat = mix(.9, .35, wood);
-      glow += vec3(.13, .055, .018) * lamp * wood * smoothstep(-.001, -.012, d) * .8;
-      dark *= mix(.45, 1., smoothstep(-.002, -.020, d));
-      // In one window, a quarter of the way to the left, somebody left a pomegranate of gold.
-      if (abs(cell + 3.) < .5) {
-        vec3 fruit = pomegranate(p / .034 - vec2(0., -.25));
-        float whole = max(fruit.x, max(fruit.y, step(.01, fruit.z)));
-        glow *= 1. - whole;
-        base = mix(base, vec3(.95, .66, .28) * (.55 + .45 * fruit.x + .4 * fruit.z), whole);
-        metal = whole; rough = .12;
+  vec3 d = normalize(uAhead + uRight * vAt.x + uUp * vAt.y), c = far(d);
+    if (d.y < 0.) {
+    // Walk down through the thin layer that holds all heights, then halve the last step.
+    float t = (LEVEL - uEye.y) / d.y, low = LEVEL + dune((uEye + d * t).xz);
+    float t0 = (low + .055 - uEye.y) / d.y, t1 = (low - .085 - uEye.y) / d.y, was = t0;
+    t = (low - uEye.y) / d.y;
+    vec2 near_ = abs((uEye + d * t).xz);
+    if (max(near_.x, near_.y) < 3.2) {
+      t = t0;
+      for (int i = 0; i < 16; i++) {
+        vec3 q = uEye + d * t;
+        if (q.y < height(q.xz, low)) break;
+        was = t; t += (t1 - t0) / 16.;
       }
-    } else {
-      // Carved corners: a gold line along the arch and a star in the wood.
-      float inlay = line(d - .0165, .0011);
-      vec2 c = (vec2(abs(p.x) - .078, p.y - .072)) / .040;
-      inlay = max(inlay, line(star(c), .028) * step(.0165, d));
-      base = mix(base, vec3(.90, .62, .28), inlay);
-      metal = inlay; rough = .10;
-      glow += vec3(.07, .028, .009) * exp(-d * 60.);
+      for (int i = 0; i < 5; i++) { float k = (was + t) * .5; vec3 q = uEye + d * k; if (q.y < height(q.xz, low)) t = k; else was = k; }
+    }
+    vec3 p = uEye + d * t;
+    float edge = -5.6 - 2.4 * noise(vec2(p.x * .30, 2.)) - .5 * noise(vec2(p.x * 1.7, 5.));
+    if (p.z > edge) {
+      vec4 press_ = track(p.xz);
+      float e = max(.004, t * .0011), wiped = 1. - press_.a, lod = 1.;
+      float here = carved(p.xz, lod);
+      vec2 slope = vec2(carved(p.xz + vec2(e, 0), lod) - here, carved(p.xz + vec2(0, e), lod) - here) / e * wiped;
+      float e2 = .03, dh = dune(p.xz);
+      slope += vec2(dune(p.xz + vec2(e2, 0)) - dh, dune(p.xz + vec2(0, e2)) - dh) / e2;
+      slope += (press_.gb - .502) * 2.;
+      // Loose snow: soft lumps, then grains that the distance hides.
+      float near = smoothstep(9., 2., t);
+      vec2 q = p.xz * 13.;
+      slope += (vec2(noise(q), noise(q + 40.)) - .5) * .20 * near + (vec2(noise(q * 6.), noise(q * 6. + 90.)) - .5) * .26 * near;
+      vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+      vec3 v = -d, to = uBall - p;
+      float r = length(to.xz), far2 = dot(to, to);
+      // The sky is wide and blue; the ball hides a part of it.
+      float hidden = 1. - .93 * clamp(1. / (far2 * sqrt(far2)) * 1.05, 0., 1.);
+      vec3 light = vec3(.012, .027, .068) * (.62 + .38 * n.y) * hidden;
+      // The moon stands low behind, so every edge throws a long shadow to the front, and so does the ball. In the middle of
+      // its shadow lies the light that the ball gathered.
+      vec3 moon = normalize(MOON + vec3(0., .16, 0.));
+      float b = dot(to, moon), miss = sqrt(max(far2 - b * b, 0.));
+      float open = b < 0. ? 1. : smoothstep(.86, 1.10, miss);
+      float gather = b > 0. ? exp(-miss * miss * 9.) * smoothstep(3.6, 1.6, b) : 0.;
+      light += vec3(.40, .52, .78) * max(dot(n, moon), 0.) * (open + gather * 1.6) * .46;
+      // The fire: light through the cracks of the rock, sharp near the glass and soft farther away.
+      vec3 low = uBall + vec3(0., -.55, 0.) - p, ln = normalize(low);
+      float dist = max(r - .30, .0), fall = 1. / (.16 + dist * dist * 2.1);
+      vec3 inside = normalize(-to * mat3(uModel));
+      vec3 side = normalize(vec3(inside.x, min(inside.y, -.60), inside.z));
+      float rays = ember(side, .16 + dist * .22, uTime) ;
+      float lit = max((dot(n, ln) + .30) / 1.30, 0.);
+      light += FIRE * lit * fall * (.42 + 1.15 * rays) * .62 * uFire;
+      light += vec3(1., .33, .06) * exp(-dist * 7.) * .55 * uFire;
+      vec3 snow = vec3(.86, .90, .97);
+      float groove = written(p.xz, 1.).x * wiped;
+      light *= 1. - .15 * groove;
+      float head = exp(-pow((sheet(p.xz).x - uReveal + .03) * 26., 2.)) * smoothstep(1.04, .98, uReveal);
+      light += FIRE * written(p.xz, 3.).y * wiped * .10 * uFire;
+      light += mix(FIRE, vec3(1., .66, .30), groove * groove) * groove * (1.05 + .75 * uFocus + .40 * fall + 2.6 * head) * uFire;
+      vec3 g = snow * light;
+      // Grains that happen to be turned the right way flash.
+      for (int i = 0; i < 2; i++) {
+        vec2 s = p.xz * (i == 0 ? 105. : 46.), id = floor(s);
+        vec3 k = normalize(vec3(hash(id) - .5, .55, hash(id + 5.) - .5));
+        float spot = smoothstep(.40, .05, length(fract(s) - .5 - (vec2(hash(id + 9.), hash(id + 13.)) - .5) * .5));
+        float a1 = pow(max(dot(reflect(d, k), moon), 0.), 90.), a2 = pow(max(dot(reflect(d, k), ln), 0.), 60.);
+        g += spot * near * (1. - groove) * (vec3(.75, .86, 1.) * a1 * 1.5 * open + vec3(1., .66, .32) * a2 * 1.6 * min(fall, 1.6) * uFire) * (i == 0 ? 1. : .8);
+      }
+      // Far snow melts into the night.
+      float mist = 1. - exp(-max(t - 6., 0.) * .085);
+      g = mix(g, air(normalize(vec3(d.x, .02, d.z))) * .70, mist);
+      c = mix(c, g, smoothstep(edge, edge + .10, p.z));
     }
   }
-  if (kind == 5) {
-    vec2 at = vec2(turn, y), what = collar(at), p = cell_of(at, -.607);
-    float d = arch(p, .082, -.066, .080);
-    rough = .10;
-    if (what.y > .5) {
-      // Enamel: burgundy in the panels, turquoise in the stars; the engraving shines through.
-      vec3 dye = what.y > 1.5 ? vec3(.008, .095, .110) : vec3(.062, .0030, .0110);
-      vec2 q = p * vec2(1.25, 1.) - vec2(0., -.012);
-      if (what.y < 1.5) dye *= mix(2.1, .45, smoothstep(.02, .095, length(q)));
-      base = mix(base, dye, min(what.y, 1.)); metal = 1. - min(what.y, 1.); coat = 1.; rough = .02;
-      // The stone and its setting throw a small shadow.
-      if (what.y < 1.5) dark *= mix(.30, 1., smoothstep(.94, 1.35, length((p - vec2(.003, .005)) / vec2(.034, .042))));
-    } else {
-      // Oxidised silver-gilt in the depths, polish on the heights.
-      float worn = smoothstep(-.0005, .0022, what.x);
-      base = mix(vec3(.13, .070, .034), base, d > .013 ? worn : 1.);
-      rough = mix(.34, .08, worn);
-      dark *= mix(.55, 1., worn);
-    }
-  }
-  if (kind == 2) { n = normalize(n + vec3(0., (noise(vec2(turn * 26., y * 5200.)) - .5) * .20, 0.)); rough = .22; dark *= .85 + .15 * noise(vec2(turn * 60., y * 90.)); }
-  if (kind == 9) {
-    // Marks of a small hammer.
-    vec2 q = vec2(turn * 190., y * 190.), i = floor(q);
-    vec2 to = vec2(9.); float least = 9.;
-    for (int k = 0; k < 9; k++) { vec2 c = i + vec2(k % 3 - 1, k / 3 - 1); vec2 h = q - c - .2 - .6 * vec2(hash(c), hash(c + 7.)); if (dot(h, h) < least) { least = dot(h, h); to = h; } }
-    n = normalize(n + (side * to.x + vec3(0, 1, 0) * to.y) * .11 * close);
-  }
-  if (kind == 10) {
-    // Twisted strands: each one is round, with a dark furrow to the next.
-    float phase = vKind.y + vKind.z, w = fwidth(vKind.y) + fwidth(vKind.z), s = fract(phase) - .5, fine = smoothstep(.9, .3, w);
-    vec3 across = normalize(cross(n, side) * 1.35 - side);
-    n = normalize(n + across * s * 2.3 * fine);
-    dark *= mix(.80, 1. - .80 * smoothstep(.30, .50, abs(s)), fine);
-    n = normalize(n + (noise(vec2(phase * 9., vKind.z * 5.)) - .5) * .10 * close);
-  }
-  if (kind == 8) {
-    // The slot of a screw, no two turned alike.
-    float a = hash(vec2(floor(turn * 4.456), 4.)) * 3.1416;
-    vec3 local = vec3(dot(n, side), n.y, 0.);
-    float slot = abs(dot(local.xy, vec2(cos(a), sin(a))));
-    dark *= mix(.12, 1., smoothstep(.10, .20, slot)); rough = .10;
-  }
-  if (metal > .5 && close > 0.) {
-    // Fine scratches from years of polishing, in every direction, and uneven polish.
-    float worn = noise(vec2(turn * 900., y * 60.)) * noise(vec2(turn * 40., y * 1400.));
-    n = normalize(n + side * (worn - .25) * .030 * close + vec3(0., (noise(vec2(turn * 22., y * 700.)) - .5) * .035 * close, 0.));
-  }
-  if (metal > .5) rough += .05 * noise(vec2(turn * 14., y * 21.));
-
-  // Enamel is polished flat over its engraving, so only the depth of it is uneven.
-  vec3 gloss = kind == 5 && coat > .5 ? normalize(mix(n, sleek, .93)) : n;
-  vec3 r = mat3(uModel) * reflect(-v, gloss), lit = mat3(uModel) * n;
-  float face = max(dot(n, v), 0.), edge = pow(1. - face, 5.);
-  float key = max(dot(lit, KEY), 0.), cold = max(dot(lit, normalize(vec3(.93, .16, .33))), 0.);
-  // Gold takes its colour into every reflection; along the edge it turns white.
-  vec3 gold = mix(base, vec3(1., .93, .82), edge * .7) * (studio(r, rough) * 1.05 + vec3(.040, .036, .030) + vec3(1., .92, .82) * key * key * .16);
-  // The lamp in the drum warms what stands around the windows.
-  float warm = exp(-abs(y + .82) * 11.) * step(.5, abs(float(kind) - 4.));
-  gold += base * vec3(1., .50, .20) * warm * .28;
-  vec3 plain = base * (vec3(1., .93, .84) * key * 1.15 + vec3(.40, .55, .80) * cold * .22 + vec3(.10, .11, .14));
-  plain += studio(r, rough + .02) * (.045 + .955 * edge) * coat * .85;
-  // The city shines down on the rim, and its snow gives a cold light.
-  float shed = smoothstep(-.62, -.49, y) * max(.25 + .75 * n.y, 0.);
-  vec3 c = mix(plain, gold, metal) * dark + base * vec3(.80, .62, .48) * shed * .35 + glow;
-  // Light that travels over the letters and the metal.
-  float sweep = exp(-pow((turn - uGlint + (y + 1.0) * 1.6) * 9., 2.));
-  c += mix(vec3(.05) * coat, base * 1.5, metal) * sweep * dark * (.25 + .75 * key);
-  // Upside down, in the polish of the table, it soon fades.
-  if (uUnder > .5) c *= exp(-(y + 1.17) * 5.) * .55;
-  color = vec4(film(c * 1.25) * uLight, 1);
+  float dark = 1. - .34 * dot(vAt * vec2(.75, .80), vAt * vec2(.75, .80));
+  color = vec4((film(c * 1.30 * dark) + (hash(gl_FragCoord.xy) - .5) / 255.) * uLight, 1.);
 }
 
 """}"
 }
 
 pub fn glass_fragment() -> str {
-    "$HEAD$ROOM${"""
-in vec3 vPlace, vNormal, vPaint, vKind;
+    "$HEAD$EMBER$WORLD${"""
+in vec3 vPlace;
 uniform vec3 uEye;
 uniform mat4 uInside, uModel;
 uniform sampler2D uCity, uGlow;
-uniform float uSoft, uLight;
+uniform float uSoft, uLight, uTime, uFire;
 uniform vec2 uCut;
 out vec4 color;
 vec3 city(vec2 at) { vec3 c = texture(uCity, at).rgb; return c * c; }
+// What the glass sees of the world: the night, the shore as a line of light and the snow around the ball, lit by its fire.
+vec3 around(vec3 d) {
+  vec3 c = air(d);
+  float a = atan(d.x, -d.z);
+  c += vec3(1., .62, .30) * exp(-pow((d.y - .015) * 60., 2.)) * smoothstep(.55, .9, noise(vec2(a * 30., 1.))) * .8;
+  c += vec3(1.4, 1.35, 1.2) * smoothstep(.060, .045, length(d - MOON));
+  if (d.y < 0.) {
+    float r = .93 / max(-d.y, .05) * length(d.xz);
+    vec3 snow = vec3(.020, .036, .076) + FIRE * .34 / (.45 + r * r * .7) * uFire;
+    c = mix(c, snow, smoothstep(.0, -.06, d.y));
+  }
+  return c;
+}
 void main() {
   vec3 d = normalize(vPlace - uEye);
   float b = dot(uEye, d), k = b * b - dot(uEye, uEye) + 1.;
@@ -529,34 +283,27 @@ void main() {
     c = vec3(city(uv + part).r, city(uv).g, city(uv - part).b);
   }
   vec3 glow = texture(uGlow, uv).rgb;
-  c += glow * glow * vec3(.34, .30, .27);
-
-  // The wall of the ball: clear in the middle, ruby only where the eye looks along it.
-  float side = .5 + .5 * dot(room * n, normalize(vec3(.62, -.30, .3)));
-  c *= mix(vec3(1.), vec3(.62, .30, .34), smoothstep(.55, .97, rim));
-  float wall = smoothstep(.945, .972, off);
-  vec3 bent = room * refract(d, n, 1. / 1.51);
-  vec3 through = studio(normalize(bent + room * n * .5), .22) * vec3(.52, .09, .13) * .26 * (.35 + side) + vec3(.034, .0016, .0060) * (.12 + side * side);
-  c = mix(c, through, wall * .88);
-  // The inner surface shows as a thin bright line with a dark one beside it.
-  c *= 1. - .45 * smoothstep(.010, .0, abs(off - .940));
-  c += vec3(.62, .50, .46) * smoothstep(.0055, .0, abs(off - .958)) * (.10 + .55 * side * side);
-  // The key lamp passes the ball and gathers on its far side.
-  float focus = max(dot(room * n, normalize(vec3(.66, -.40, .50))), 0.);
-  c += vec3(.90, .42, .34) * pow(focus, 26.) * .085 + vec3(1., .80, .66) * pow(focus, 240.) * .16;
-
-  // Reflections: from the outside, and twice weaker and upside down from the far wall of the ball.
-  float polish = .90 + .16 * noise(n.xy * 5. + n.z * 3.);
-  float bounce = .042 + .958 * pow(rim, 5.);
-  // The ball turns the whole room into a small picture: tall soft lamps stand at its shoulders, away from the city.
-  vec3 to = room * reflect(d, n), seen = mix(vec3(.010, .014, .026), vec3(.030, .042, .070), smoothstep(-.2, 1., to.y));
-  float haze = .05 + .03 * noise(n.xy * 9.);
-  seen += vec3(1., .94, .85) * 2.5 * softbox(to, normalize(vec3(-.80, .52, -.30)), vec2(.24, .46), haze) * smoothstep(.95, .1, to.y) * (.75 + .25 * smoothstep(.004, .02, abs(dot(to, vec3(.35, 0., -.936)))));
-  seen += vec3(.55, .74, 1.) * .95 * softbox(to, normalize(vec3(.93, .12, -.34)), vec2(.05, .62), haze);
-  c += seen * bounce * polish * 1.5;
-  vec3 in_ = refract(d, n, 1. / 1.40), far = p - in_ * 2. * dot(p, in_), turned = reflect(in_, -far);
-  vec3 last = far - turned * 2. * dot(far, turned), leave = refract(turned, -last, 1.40);
-  if (dot(leave, leave) > .1) c += studio(room * leave, .05) * vec3(1., .82, .80) * .010 * smoothstep(1., .80, off);
+  c += glow * glow * vec3(.34, .30, .26) * mix(.35, 1., smoothstep(-.75, -.35, n.y));
+  vec3 out_ = room * n;
+  // Towards the edge the ball shows the world behind it, upside down and pressed into a ring.
+  vec3 in_ = refract(d, n, 1. / 1.40), last = p - in_ * 2. * dot(p, in_), leave = refract(in_, -last, 1.40);
+  if (dot(leave, leave) < .1) leave = reflect(in_, -last);
+  vec3 world = around(normalize(room * leave));
+  c = mix(c, world, smoothstep(.86, .985, off) * .78 * mix(.18, 1., smoothstep(-.55, -.05, out_.y)));
+  c *= 1. - .55 * smoothstep(.022, .0, abs(off - .962));
+  // Reflections.
+  vec3 to = room * reflect(d, n);
+  float bounce = .035 + .965 * pow(rim, 5.);
+  c += around(to) * bounce * 1.25;
+  // The moon on the shoulder of the glass, and once more, small and upside down, from the wall behind.
+  vec3 key = normalize(vec3(-.86, .50, .02));
+  float lamp = max(dot(to, key), 0.);
+  c += vec3(.78, .88, 1.) * (smoothstep(.9978, .9990, lamp) * .9 + pow(lamp, 90.) * .11);
+  vec3 turned = reflect(in_, -last), end = last - turned * 2. * dot(last, turned), back = refract(turned, -end, 1.40);
+  if (dot(back, back) > .1) c += vec3(.80, .88, 1.) * pow(max(dot(room * back, key), 0.), 260.) * .35;
+  // A cold line where the moon stands behind the ball, a warm one where the snow under it burns.
+  c += vec3(.55, .72, 1.) * pow(rim, 3.2) * (.05 + .75 * pow(max(dot(out_, normalize(vec3(-.72, .55, -.30))), 0.), 3.));
+  c += FIRE * pow(rim, 2.2) * smoothstep(-.15, -.85, out_.y) * .26 * uFire;
   // A few bubbles that the glassblower left behind.
   for (int i = 0; i < 6; i++) {
     float j = float(i);
@@ -567,11 +314,48 @@ void main() {
       c = c * (1. - .35 * smoothstep(.6, 1., e / size)) + vec3(1., .95, .88) * (smoothstep(.30, .05, length(l - vec2(-.42, .48))) * .45 + smoothstep(.75, 1., e / size) * .05);
     }
   }
-  // Where the glass stands in its rim, gold lies on it and the light goes.
-  float low = -p.y;
-  c = mix(c, vec3(.30, .17, .06) * (.10 + .5 * max(dot(room * n, KEY), 0.)), smoothstep(.455, .500, low) * .75);
-  color = vec4(film(c * 1.22) * uLight, 1);
+  color = vec4(film(c * 1.28) * uLight, 1);
 }
 
 """}"
+}
+
+/// Snow in the open air.
+pub fn air_vertex() -> str {
+    """
+#version 300 es
+precision highp float;
+layout(location=0) in vec4 aFlake;
+layout(location=1) in vec4 aSpeed;
+uniform mat4 uCamera;
+uniform vec3 uBall;
+uniform float uPixel, uFocus, uFire;
+out vec4 vTint;
+void main() {
+  gl_Position = uCamera * vec4(aFlake.xyz, 1);
+  float w = gl_Position.w, size = aFlake.w * uPixel / w, blur = max(abs(w - uFocus) / w * uPixel * .010 - 1.2, 0.);
+  float whole = size + blur;
+  vec3 to = uBall + vec3(0., -.5, 0.) - aFlake.xyz;
+  vec3 c = vec3(.22, .31, .52) + vec3(1., .45, .13) * .85 / (.35 + dot(to, to) * .8) * uFire;
+  float a = .85 * size * size / (whole * whole) * min(aSpeed.w * 2.5, 1.) * smoothstep(1.2, 2.4, w);
+  gl_PointSize = clamp(whole, 1.5, 200.);
+  vTint = vec4(c, a * min(1., whole * whole / 2.25));
+}
+
+"""
+}
+
+pub fn air_fragment() -> str {
+    """
+#version 300 es
+precision highp float;
+in vec4 vTint;
+uniform float uLight;
+out vec4 color;
+void main() {
+  float r = length(gl_PointCoord - .5) * 2., a = smoothstep(1., .55, r) * vTint.a * uLight;
+  color = vec4(sqrt(min(vTint.rgb, 1.)) * a, a);
+}
+
+"""
 }

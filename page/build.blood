@@ -23,9 +23,10 @@ pub fn Globe.find_page(mut g: Globe) -> bool needs { Js, WebGl } {
     }
     p.field = Js.element(document, "words")
     p.speed = Js.element(document, "speed")
-    p.film = Js.element(document, "film")
     p.feel = Js.element(document, "feel")
     p.link = Js.element(document, "link")
+    p.film = Js.element(document, "film")
+    p.write = Js.element(document, "write")
     p.cursor = Js.get(p.canvas, "style")
     p.clock = Js.get(WINDOW, "performance")
     p.less = Js.media(WINDOW, "(prefers-reduced-motion: reduce)")
@@ -52,6 +53,7 @@ pub fn Globe.build(mut g: Globe) needs { Js, WebGl } {
     city.mesh.join(scene.build_life())
     let roofs = scene.roofs(city.mesh)
     scene.shade(mut city.mesh, roofs)
+    city.mesh.join(scene.build_rock())
     for i in 0..g.roofs.len() { g.roofs[i] = roofs[i] }
     scene.scatter(mut g.flakes[0..g.many * 4], g.roofs, mut g.piles)
     scene.fill_bay(mut g.bay, g.roofs)
@@ -61,11 +63,13 @@ pub fn Globe.build(mut g: Globe) needs { Js, WebGl } {
     for _ in 0..20u32 { scene.snow_picture(mut g.piles, mut g.picture, share) }
     g.flame_time = 2.5
     g.film = -1.0
+    scene.fill_air(mut g.air)
+    // The ball has already sunk into the snow.
+    scene.press(mut g.track, 0.0, 0.0, 0.5)
+    scene.track_picture(g.track, mut g.ground)
 
     let solid: [u32; 5] = [3, 3, 3, 3, 1]
     g.city = g.gl.mesh(city.mesh.verts, city.mesh.faces, solid)
-    let stand = scene.build_stand()
-    g.stand = g.gl.mesh(stand.verts, stand.faces, solid)
     let glass = scene.build_glass()
     g.glass = g.gl.mesh(glass.verts, glass.faces, solid)
     let (sea, tiles) = sea_mesh(scene.BAY.to_u32() - 1)
@@ -83,6 +87,7 @@ pub fn Globe.build(mut g: Globe) needs { Js, WebGl } {
     g.snow = g.gl.cloud([4])
     g.sparks = g.gl.cloud([4])
     g.drops = g.gl.cloud([4, 4])
+    g.flurry = g.gl.cloud([4, 4])
 
     g.street_map = g.gl.texture()
     g.gl.paint(g.street_map, MAP.to_u32(), scene.street_light(city.lamps, roofs))
@@ -91,14 +96,16 @@ pub fn Globe.build(mut g: Globe) needs { Js, WebGl } {
     g.fire_map = g.gl.texture()
     g.sea_map = g.gl.texture()
     g.words_map = g.gl.texture()
+    g.track_map = g.gl.texture()
+    g.gl.paint(g.track_map, scene.TRACK.to_u32(), g.ground)
 
     g.draw_city = g.gl.link(city_vertex(), city_fragment())
     g.draw_depth = g.gl.link(screen_vertex(), depth_fragment())
     g.draw_water = g.gl.link(water_vertex(), water_fragment())
     g.draw_points = g.gl.link(point_vertex(), point_fragment())
     g.draw_blur = g.gl.link(screen_vertex(), blur_fragment())
-    g.draw_room = g.gl.link(screen_vertex(), room_fragment())
-    g.draw_stand = g.gl.link(world_vertex(), stand_fragment())
+    g.draw_shore = g.gl.link(far_vertex(), shore_fragment())
+    g.draw_air = g.gl.link(air_vertex(), air_fragment())
     g.draw_glass = g.gl.link(world_vertex(), glass_fragment())
 }
 

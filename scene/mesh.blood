@@ -24,6 +24,7 @@ pub const WALKER: f32 = 16.0
 pub const CLOTH: f32 = 17.0
 pub const GULL: f32 = 18.0
 pub const SAIL: f32 = 19.0
+pub const ROCK: f32 = 20.0
 
 @derive(Copy)
 pub struct Paint {

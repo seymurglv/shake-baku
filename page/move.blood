@@ -10,14 +10,14 @@ pub fn Globe.step(mut g: Globe, dt: f32, calm: bool) {
     g.hand.view.step(dt)
     let shove = g.hand.pose.step(dt)
     let model = g.hand.pose.model()
-    let shove = scene.Shove { push: scene.unturn(model, shove.push), spin: shove.spin }
+    let shove = scene.Shove { push: scene.unturn(model, shove.push), spin: scene.unturn(model, shove.spin) }
     let wind = scene.v3(g.hand.wind_x, 0.0, g.hand.wind_z)
     // Even steps burn the fire, odd ones stir the liquid with what the glass did in both.
     if g.frame % 2 == 1 {
         scene.urge(mut g.field, scene.Force {
             shove: scene.Shove { push: shove.push.add(g.shoved.push).scale(0.5), spin: shove.spin.add(g.shoved.spin).scale(0.5) },
             wind,
-            touch: scene.v3(g.hand.at_x - g.hand.pose.x, g.hand.at_y - g.hand.pose.y, 0.0),
+            touch: scene.v3(g.hand.at_x - g.hand.pose.x, g.hand.at_y, 0.0),
             stroke: scene.v3(g.hand.go_x, g.hand.go_y, 0.0),
             time: g.time,
         }, dt * 2.0)
@@ -29,8 +29,11 @@ pub fn Globe.step(mut g: Globe, dt: f32, calm: bool) {
     // In the film the sea only rocks.
     g.sea.step(mut g.bay, if g.film >= 0.0 { shove.push.scale(0.45) } else { shove.push }, down, wind, dt)
     scene.splash(mut g.spray, g.bay, g.frame, dt)
-    scene.swing(mut g.hangs, shove.push, down, dt)
-    g.glint += dt
+    let ball = g.hand.pose
+    scene.press(mut g.track, ball.x, ball.z, ball.speed())
+    scene.fill(mut g.track, g.frame, dt)
+    scene.blow_air(mut g.air, ball, g.hand.wind_x, g.hand.wind_z, g.time, g.frame.wrapping_mul(7919), dt)
+    g.reveal = if calm { 1.0 } else { std.f32.min(g.reveal + dt * 0.42, 1.0) }
     let slow = if calm { dt * 0.35 } else { dt }
     g.flame_time += slow
     if g.frame % 2 == 0 { scene.burn(mut g.fire, g.flame_time, slow * 2.0) }
@@ -54,7 +57,7 @@ fn Globe.follow_film(mut g: Globe, dt: f32) {
         .Some((x, y)) => {
             g.hand.pose.held = 1.0
             g.hand.pose.to_x = x
-            g.hand.pose.to_y = y
+            g.hand.pose.to_z = -y
         },
         .None => if before > 5.0 { g.hand.pose.held = 0.0 },
     }
@@ -65,16 +68,19 @@ fn Globe.shiver(mut g: Globe, dt: f32) {
     if g.knocks == 0 { return }
     g.knock_in -= dt
     if g.knock_in > 0.0 { return }
-    g.hand.pose.knock(if g.knocks % 2 == 0 { 5.0 } else { -5.0 }, 1.5)
+    g.hand.pose.knock(if g.knocks % 2 == 0 { 5.5 } else { -5.5 }, 0.0)
     g.knocks -= 1
-    g.knock_in = 0.11
+    g.knock_in = 0.16
 }
 
 /// Starts the film from its beginning, or stops it.
 pub fn Globe.play(mut g: Globe, on: bool) {
     if g.film >= 0.0 { g.hand.pose.held = 0.0 }
     g.film = if on { 0.0 } else { -1.0 }
-    if on { g.hand.view.zoom(0.5, 0.5, -9.0) }
+    if on {
+        g.reveal = 0.0
+        g.hand.view.zoom(0.5, 0.5, -9.0)
+    }
 }
 
 /// Watches the time between frames. A slow device gets fewer pixels first and fewer flakes after that.

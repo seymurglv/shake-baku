@@ -1,46 +1,53 @@
 @font-face {
-  font-family: "Alegreya";
-  font-weight: 700;
-  src: url(alegreya.woff2) format("woff2");
+  font-family: "Caveat";
+  font-weight: 400 700;
+  src: url(caveat.woff2) format("woff2");
 }
 
-:root { color-scheme: dark; --gold: #d8b36a; --dim: #9aa3b8; --room: #050812 }
+:root { color-scheme: dark; --fire: #ffc56e; --snow: #eef3ff; --dim: #b9c6e6; --night: #0a1226 }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none }
-body { background: var(--room); color: var(--dim); font: 700 17px/1.3 "Alegreya", serif; -webkit-tap-highlight-color: transparent }
-::selection { background: #760d24; color: #fff }
+body { background: var(--night); color: var(--dim); font: 600 22px/1.15 "Caveat", cursive; -webkit-tap-highlight-color: transparent }
+::selection { background: #a35c16; color: #fff }
 
-canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; opacity: 0; transition: opacity 1.2s cubic-bezier(.16, 1, .3, 1) }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; opacity: 0; transition: opacity 1.4s cubic-bezier(.16, 1, .3, 1) }
 .ready canvas { opacity: 1 }
 canvas:focus { outline: none }
-canvas:focus-visible { outline: 2px solid var(--gold); outline-offset: -6px; border-radius: 14px }
+canvas:focus-visible { outline: 2px solid var(--fire); outline-offset: -6px; border-radius: 14px }
 
-/* The inscription is drawn on the stand; this field only takes the keys. 16px keeps phones from zooming in. */
+/* The wish is written in the snow; this field only takes the keys. 16px keeps phones from zooming in. */
 .unseen { position: fixed; left: 50%; bottom: 20%; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; overflow: hidden; pointer-events: none }
 
-#hint { position: fixed; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); margin: 0 auto; padding: 0 20px; max-width: 24em; text-align: center; text-wrap: balance; pointer-events: none; transition: opacity .8s }
-.known #hint, .near #hint, .near #speed, .filmed #hint, .filmed footer { opacity: 0 }
-.near button { background: #050812c0 }
-#failure { display: none; position: absolute; inset: 40% 0 auto; margin: 0 auto; max-width: 24em; padding: 0 20px; text-align: center; color: var(--gold) }
+header { position: fixed; top: calc(26px + env(safe-area-inset-top)); right: 36px; text-align: right; pointer-events: none; transition: opacity .6s }
+h1 { margin: 0; color: var(--snow); font-size: clamp(46px, 4.6vw, 78px); font-weight: 700; line-height: .9; rotate: -3deg; transform-origin: 100% 50% }
+#hint { margin: 14px 0 0; max-width: 13em; margin-left: auto; text-wrap: balance; transition: opacity .8s }
+.known #hint, .near header, .near #speed, .filmed header, .filmed footer { opacity: 0 }
+
+#failure { display: none; position: absolute; inset: 40% 0 auto; margin: 0 auto; max-width: 24em; padding: 0 20px; text-align: center; color: var(--fire) }
 .failed #failure { display: block }
 .failed #hint, .failed footer { display: none }
 
-footer { transition: opacity .6s; position: fixed; inset: auto 0 0; display: flex; align-items: center; gap: 8px; padding: 0 20px calc(12px + env(safe-area-inset-bottom)); pointer-events: none }
-#speed { transition: opacity .3s; margin: 0 auto 0 0; font-size: 15px; font-variant-numeric: tabular-nums }
-button { white-space: nowrap; min-height: 44px; padding: 0 14px; margin-right: -14px; border: 0; border-radius: 22px; background: none; color: var(--gold); font: inherit; cursor: pointer; pointer-events: auto; transition: color .2s, background-color .2s }
-#feel { margin-right: -14px }
-button:hover { color: #ffd9a3; background: #ffffff0f }
-button:active { background: #ffffff1c }
-button:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px }
+footer { position: fixed; inset: auto 0 0; display: flex; justify-content: center; align-items: center; gap: 10px; padding: 0 20px calc(18px + env(safe-area-inset-bottom)); pointer-events: none; transition: opacity .6s }
+#speed { position: absolute; left: 28px; bottom: calc(26px + env(safe-area-inset-bottom)); margin: 0; font-size: 19px; transition: opacity .3s }
+button { min-height: 48px; padding: 0 22px 2px; border: 0; border-radius: 24px; background: #0a1226b8; color: var(--snow); font: inherit; font-size: 25px; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: background-color .2s, scale .2s }
+#write { background: var(--fire); color: #2a1503 }
+button:hover { background: #1b2a50 }
+#write:hover { background: #ffdc9c }
+button:active { scale: .97 }
+button:focus-visible { outline: 2px solid var(--snow); outline-offset: 3px }
 
-@media (max-aspect-ratio: 3/4) {
-  footer { flex-wrap: wrap; justify-content: center; gap: 0 4px; padding-inline: 8px }
-  #speed { order: 1; flex-basis: 100%; margin: 0; text-align: center }
-  #hint { inset: calc(5vh + env(safe-area-inset-top)) 0 auto }
-  button { margin: 0 }
+@media (max-width: 1100px) { #speed { display: none } }
+@media (max-aspect-ratio: 17/20) {
+  header { inset: calc(18px + env(safe-area-inset-top)) 0 auto; text-align: center; padding: 0 20px }
+  h1 { transform-origin: 50% 50% }
+  #hint { margin-inline: auto }
+  footer { flex-wrap: wrap; gap: 6px; padding-inline: 8px }
+  button { padding-inline: 13px; font-size: 21px }
 }
-@media (min-aspect-ratio: 3/4) { #hint { inset: 20px auto auto 0; max-width: 9em; text-align: left } #speed { max-width: 8em } }
-@media (min-aspect-ratio: 3/4) and (max-aspect-ratio: 6/5) { #speed { visibility: hidden } }
-@media (min-aspect-ratio: 3/2) { #speed { max-width: none } #hint { inset: auto auto calc(52px + env(safe-area-inset-bottom)) 0; max-width: min(16em, 50vw - 40vh - 30px); text-align: left; text-wrap: wrap } }
-/* A phone on its side: the buttons stand one above the other beside the globe. */
-@media (min-aspect-ratio: 3/2) and (max-height: 500px) { #speed { max-width: 24vw } #feel, #film { position: absolute; right: 20px; bottom: calc(100px + env(safe-area-inset-bottom)) } #film { bottom: calc(56px + env(safe-area-inset-bottom)) } }
-@media (prefers-reduced-motion: reduce) { canvas, #hint, footer, button { transition: none } }
+@media (max-height: 500px) {
+  header { top: 14px; right: 20px }
+  h1 { font-size: 36px }
+  #hint { margin-top: 8px; font-size: 18px; max-width: 9em }
+  footer { flex-direction: column; align-items: flex-start; inset: auto auto 27% 0; padding: 0 16px }
+  button { min-height: 44px; padding-inline: 16px; font-size: 20px }
+}
+@media (prefers-reduced-motion: reduce) { canvas, #hint, header, footer, button { transition: none } }

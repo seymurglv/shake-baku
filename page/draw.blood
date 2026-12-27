@@ -6,6 +6,11 @@ pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
     if width == 0 || height == 0 { return }
     let aspect = width.to_f32() / height.to_f32()
     let filmed = g.film >= 0.0
+    if g.page.aspect != aspect {
+        g.page.aspect = aspect
+        g.hand.pose.narrow = if aspect < 1.0 { 1.0 } else { 0.0 }
+        g.engrave()
+    }
     let shot = if filmed { scene.shot(g.film) } else {
         scene.Shot { eye: scene.eye(), target: scene.target(), half: scene.half_view(aspect), soft: 0.0, light: 1.0 }
     }
@@ -49,7 +54,7 @@ pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
     let inside = scene.crop(inside, part_x, part_y, part)
 
     // The picture of the inside covers only the ball. Its size follows the resting globe, so it doesn't change in motion.
-    let wide = if filmed { std.num.max(width, height).to_f32() * 1.1 } else { 0.2005 / half * height.to_f32() * 1.25 }
+    let wide = if filmed { std.num.max(width, height).to_f32() * 1.1 } else { 0.166 / half * height.to_f32() * 1.25 }
     g.resize((std.f32.clamp(wide, 128.0, g.most) / 16.0).to_u32() * 16)
     let v = View { inside, see, cut: scene.v3(part_x, part_y, part) }
     g.send()
@@ -67,25 +72,10 @@ pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
     g.gl.depth(false)
     g.paint_glow()
 
-    // The room, the ball and the stand that holds it. The table is polished, so the stand is there twice.
-    let table = 2.0 * scene.TABLE
-    let flip = math.Mat4.from_translation(scene.v3(0.0, table, 0.0)).mul(math.Mat4.from_scale(scene.v3(1.0, -1.0, 1.0)))
-    let place = model.w_axis
-    let low = scene.unturn(model, scene.v3(shot.eye.x - place.x, table - shot.eye.y - place.y, shot.eye.z - place.z))
-    g.gl.depth(true)
+    // The night, the snow and the ball on it, and the flakes in the air around it.
+    let ball_at = model.w_axis.truncate()
+    let fire = 0.92 + 0.08 * std.f32.sin(g.flame_time * 7.0) * std.f32.sin(g.flame_time * 2.3)
     g.gl.into_screen(width, height)
-    g.paint_stand(room.mul(flip).mul(model), model, low, shot.light, 1.0)
-    g.gl.depth(false)
-    g.gl.blend(true)
-    g.gl.use_program(g.draw_room)
-    g.gl.point("uEye", shot.eye)
-    g.gl.set("uLift", [g.hand.pose.x, g.hand.pose.y])
-    g.gl.point("uAhead", ahead)
-    g.gl.point("uRight", right)
-    g.gl.point("uUp", up)
-    g.gl.set("uLight", [shot.light])
-    g.gl.draw(g.screen)
-    g.gl.blend(false)
     g.gl.depth(true)
     g.gl.use_program(g.draw_glass)
     g.gl.matrix("uCamera", camera)
@@ -94,11 +84,39 @@ pub fn Globe.draw(mut g: Globe) needs { Js, WebGl } {
     g.gl.point("uEye", see)
     g.gl.set("uSoft", [shot.soft])
     g.gl.set("uCut", [std.f32.min(part, 8.0), std.f32.min(part, 8.0)])
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uFire", [fire])
     g.gl.set("uLight", [shot.light])
     g.gl.show("uCity", 0, g.inside.texture)
     g.gl.show("uGlow", 1, g.glow_b.texture)
     g.gl.draw(g.glass)
-    g.paint_stand(camera, model, see, shot.light, 0.0)
+    g.gl.use_program(g.draw_shore)
+    g.gl.point("uEye", shot.eye)
+    g.gl.point("uAhead", ahead)
+    g.gl.point("uRight", right)
+    g.gl.point("uUp", up)
+    g.gl.point("uBall", ball_at)
+    g.gl.matrix("uModel", model)
+    g.gl.set("uTime", [g.flame_time])
+    g.gl.set("uLight", [shot.light])
+    g.gl.set("uFire", [fire])
+    g.gl.set("uReveal", [g.reveal * 1.04])
+    g.gl.set("uFocus", [if g.page.writing { 1.0 } else { 0.0 }])
+    g.gl.point("uSheet", scene.page_of_snow(scene.shape_of(aspect)))
+    g.gl.show("uWords", 0, g.words_map)
+    g.gl.show("uTrack", 1, g.track_map)
+    g.gl.draw(g.screen)
+    g.gl.blend(true)
+    g.gl.use_program(g.draw_air)
+    g.gl.matrix("uCamera", room)
+    g.gl.point("uBall", ball_at)
+    g.gl.set("uPixel", [height.to_f32() * 0.5 / half * near])
+    g.gl.set("uFocus", [away - 0.6])
+    g.gl.set("uFire", [fire])
+    g.gl.set("uLight", [shot.light])
+    g.gl.scatter(mut g.flurry, g.air)
+    g.gl.draw(g.flurry)
+    g.gl.blend(false)
 }
 
 /// Fits the canvas to the page and answers its size in pixels.
@@ -127,7 +145,7 @@ fn Globe.resize(mut g: Globe, size: u32) needs { Js, WebGl } {
     g.glow_b = g.gl.target(size / 4, false)
 }
 
-/// Hands over what Blood computed for this frame: the sea, the fire and the snow on the roofs.
+/// Hands over what Blood computed for this frame: the sea, the fire and the snow on the roofs and on the ground.
 fn Globe.send(mut g: Globe) needs { WebGl } {
     scene.bay_picture(g.bay, mut g.sheet)
     g.gl.numbers(g.sea_map, scene.BAY.to_u32(), g.sheet)
@@ -139,6 +157,8 @@ fn Globe.send(mut g: Globe) needs { WebGl } {
         scene.snow_picture(mut g.piles, mut g.picture, share)
         g.gl.paint(g.snow_map, MAP.to_u32(), g.picture)
     }
+    scene.track_picture(g.track, mut g.ground)
+    g.gl.paint(g.track_map, scene.TRACK.to_u32(), g.ground)
 }
 
 /// Flakes for one cell of the map when the snow counts as deep.
@@ -225,20 +245,4 @@ fn Globe.paint_glow(mut g: Globe) needs { WebGl } {
     g.gl.set("uStep", [0.0, step])
     g.gl.set("uFirst", [0.0])
     g.gl.draw(g.screen)
-}
-
-fn Globe.paint_stand(mut g: Globe, camera: math.Mat4, model: math.Mat4, eye: math.Vec3, light: f32, under: f32) needs { WebGl } {
-    g.gl.use_program(g.draw_stand)
-    g.gl.matrix("uCamera", camera)
-    g.gl.matrix("uModel", model)
-    g.gl.point("uEye", eye)
-    g.gl.set("uSwing", g.hangs[0..scene.PENDANTS * 2])
-    g.gl.set("uWide", [g.page.wide])
-    g.gl.set("uFocus", [if g.page.writing { 1.0 } else { 0.0 }])
-    g.gl.set("uTime", [g.flame_time])
-    g.gl.set("uGlint", [scene.glint(g.glint, g.film)])
-    g.gl.set("uUnder", [under])
-    g.gl.set("uLight", [light])
-    g.gl.show("uWords", 0, g.words_map)
-    g.gl.draw(g.stand)
 }

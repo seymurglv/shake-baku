@@ -18,12 +18,13 @@ const ON_ADDRESS: u32 = 13
 const ON_LINK: u32 = 14
 pub const ON_COPIED: u32 = 15
 pub const ON_NOT_COPIED: u32 = 16
-const ON_FILM: u32 = 17
 const ON_FEEL: u32 = 18
 const ON_ALLOWED: u32 = 19
 const ON_MOTION: u32 = 20
 const ON_LOST: u32 = 21
 const ON_RESTORED: u32 = 22
+const ON_WRITE: u32 = 23
+const ON_FILM: u32 = 24
 
 /// Asks the browser to tell about everything that the globe answers to.
 pub fn Globe.listen(mut g: Globe) needs { Js } {
@@ -37,6 +38,7 @@ pub fn Globe.listen(mut g: Globe) needs { Js } {
     for (event, code) in field { Js.listen(p.field, event, code) }
     Js.listen(WINDOW, "hashchange", ON_ADDRESS)
     Js.listen(p.link, "click", ON_LINK)
+    Js.listen(p.write, "click", ON_WRITE)
     Js.listen(p.film, "click", ON_FILM)
     // The phone itself is a hand too. iPhones ask for permission, and only after a tap.
     let sensor = Js.get(WINDOW, "DeviceMotionEvent")
@@ -81,6 +83,7 @@ pub fn Globe.happen(mut g: Globe, code: u32, thing: u32, value: f64) needs { Js,
             g.known()
             g.focus()
         },
+        ON_WRITE => Js.focus(g.page.field, "{\"preventScroll\":true}"),
         ON_FEEL => js_after(Js.ask(Js.get(WINDOW, "DeviceMotionEvent")), ON_ALLOWED, ON_ALLOWED),
         // A listener from before the permission may stay deaf; the same one twice is only one.
         ON_ALLOWED => {
@@ -187,7 +190,11 @@ fn Globe.on_move(mut g: Globe, event: u32) needs { Js } {
     g.follow(x, y, aspect)
     if g.page.holds { return }
     let (px, py) = g.hand.aim(x, y, aspect)
-    g.cursor(if g.hand.over(px, py) != 0 { "grab" } else { "" })
+    g.cursor(match g.hand.over(px, py) {
+        1 => "grab",
+        2 => "text",
+        _ => "",
+    })
 }
 
 fn Globe.follow(mut g: Globe, x: f32, y: f32, aspect: f32) {
@@ -239,7 +246,7 @@ fn Globe.on_key(mut g: Globe, event: u32) needs { Js } {
         _ => .None,
     }
     if way is .Some((x, y)) {
-        if js_is(event, "shiftKey") { g.hand.blow(x, -y, 1.4) } else { g.hand.pose.knock(x * 3.5, std.f32.abs(y) * 3.5) }
+        if js_is(event, "shiftKey") { g.hand.blow(x, -y, 1.4) } else { g.hand.pose.knock(x * 3.5, -y * 3.5) }
     } else {
         match key {
             " " => if !js_is(event, "repeat") { g.knocks = 6 },
@@ -269,6 +276,6 @@ fn Globe.on_motion(mut g: Globe, event: u32) needs { Js } {
     Js.drop(turned)
     Js.drop(screen)
     let k = std.f32.clamp(Js.number(event, "interval").to_f32() / 1000.0, 0.005, 0.05) * -0.6
-    g.hand.pose.knock((x * cos + y * sin) * k, (y * cos - x * sin) * k)
+    g.hand.pose.knock((x * cos + y * sin) * k, -(y * cos - x * sin) * k)
     g.known()
 }

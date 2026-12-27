@@ -1,0 +1,81 @@
+namespace scene
+
+// The snow outside the glass: flakes that fall all the time, and powder that the rolling ball throws up.
+
+/// Flakes in the air and grains of powder, and the eight numbers of each: place, size, speed and life.
+pub const FALLING: u64 = 1500
+pub const POWDER: u64 = 700
+pub const AIR_SIZE: u64 = (FALLING + POWDER) * 8
+
+/// Where a flake may be: as wide as the picture at its depth.
+fn born(mut a: [f32], i: u64, n: u32, high: f32) {
+    let z = mix(4.6, -5.0, std.f32.sqrt(hash(n)))
+    let wide = (6.6 - z) * 0.72
+    let row = [(hash(n + 1) * 2.0 - 1.0) * wide, high, z, mix(0.006, 0.016, hash(n + 2) * hash(n + 2)), 0.0, -mix(0.16, 0.34, hash(n + 3)), 0.0, 1.0]
+    for k in 0..8u64 { a[i * 8 + k] = row[k] }
+}
+
+pub fn fill_air(mut a: [f32]) {
+    for i in 0..FALLING { born(mut a, i, i.to_u32() * 7, mix(SNOW_LEVEL, 2.6, hash(i.to_u32() * 7 + 5))) }
+}
+
+/// Moves it all by `dt`. The ball pushes the air aside, and the wind of the hand blows here too.
+pub fn blow_air(mut a: [f32], ball: Pose, wind_x: f32, wind_z: f32, time: f32, seed: u32, dt: f32) {
+    let ease = 1.0 - std.f32.exp(-2.2 * dt)
+    for i in 0..FALLING {
+        let k = i * 8
+        let sway = std.f32.sin(time * 0.9 + a[k + 3] * 900.0 + a[k + 1] * 1.7) * 0.10
+        a[k + 4] += (0.10 + sway + wind_x * 1.6 - a[k + 4]) * ease
+        a[k + 6] += (wind_z * 1.6 + sway * 0.4 - a[k + 6]) * ease
+        let x = a[k] - ball.x
+        let z = a[k + 2] - ball.z
+        let r2 = x * x + z * z + a[k + 1] * a[k + 1]
+        if r2 < 1.7 {
+            let shove = (1.7 - r2) * 3.0 * dt
+            a[k + 4] += (ball.dx + x * 0.5) * shove
+            a[k + 6] += (ball.dz + z * 0.5) * shove
+        }
+        for c in 0..3u64 { a[k + c] += a[k + 4 + c] * dt }
+        let wide = (6.6 - a[k + 2]) * 0.72
+        if a[k] > wide { a[k] -= wide * 2.0 } else if a[k] < -wide { a[k] += wide * 2.0 }
+        if a[k + 1] < SNOW_LEVEL || a[k + 2] > 5.2 { born(mut a, i, seed.wrapping_add(i.to_u32() * 13), 2.6) }
+    }
+    let speed = ball.speed()
+    let more = std.f32.min(std.f32.max(speed - 0.7, 0.0) * 7.0, 26.0).to_u64()
+    for i in FALLING..FALLING + POWDER {
+        let k = i * 8
+        if a[k + 7] > 0.0 {
+            a[k + 5] -= 3.4 * dt
+            for c in 0..3u64 {
+                a[k + 4 + c] *= 1.0 - 1.3 * dt
+                a[k + c] += a[k + 4 + c] * dt
+            }
+            a[k + 7] -= dt * 1.1
+            if a[k + 1] < SNOW_LEVEL { a[k + 7] = 0.0 }
+        } else if more > 0 {
+            more -= 1
+            let n = seed.wrapping_add(i.to_u32() * 31)
+            // Thrown forward and to the sides from where the ball cuts into the snow.
+            let way = std.f32.atan2(ball.dz, ball.dx) + (hash(n) - 0.5) * 2.6
+            let (s, c) = std.f32.sin_cos(way)
+            let go = speed * mix(0.35, 0.95, hash(n + 1))
+            let row = [
+                ball.x + c * 0.42, SNOW_LEVEL + 0.02, ball.z + s * 0.42, mix(0.004, 0.016, hash(n + 2) * hash(n + 2)),
+                c * go, speed * mix(0.15, 0.62, hash(n + 3)), s * go, 1.0,
+            ]
+            for j in 0..8u64 { a[k + j] = row[j] }
+        }
+    }
+}
+
+test "the air never loses its flakes" {
+    let a = Vec.filled<f32>(AIR_SIZE, 0.0)
+    fill_air(mut a)
+    let ball = Pose.default()
+    ball.dx = 4.0
+    for i in 0..900u32 { blow_air(mut a, ball, 1.0, 0.4, i.to_f32() / 60.0, i * 101, 0.0166) }
+    for i in 0..FALLING + POWDER {
+        assert a[i * 8 + 1] > SNOW_LEVEL - 0.1 && a[i * 8 + 1] < 3.0
+        assert std.f32.abs(a[i * 8]) < 10.0
+    }
+}

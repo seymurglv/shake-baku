@@ -1,10 +1,10 @@
 namespace scene
 
-/// The most characters that fit on the stand.
+/// The most characters that a wish may have.
 pub const LETTERS: u64 = 36
 
 /// Makes a stranger's text safe to show: valid characters only, no line breaks, no invisible or direction-changing
-/// marks, single spaces, and no longer than the stand is wide.
+/// marks, single spaces, and no longer than the sheet of snow is wide.
 pub fn greeting(raw: [u8]) -> str {
     let text = std.text.from_utf8_lossy(raw)
     let out = ""
@@ -16,7 +16,7 @@ pub fn greeting(raw: [u8]) -> str {
         if blank(c) {
             gap = count > 0
         } else if !hidden(c) {
-            // A pile of accents on one letter would climb out of the stand.
+            // A pile of accents on one letter would climb out of the snow.
             let mark = c >= 0x300 && c <= 0x36F
             marks = if mark { marks + 1 } else { 0 }
             if marks <= 2 && !(mark && count == 0) {
@@ -31,6 +31,47 @@ pub fn greeting(raw: [u8]) -> str {
         }
     }
     out
+}
+
+/// Where the wish lies in the snow: how wide the sheet is, where it begins in front of the globe and how deep it goes.
+pub fn page_of_snow(shape: Shape) -> math.Vec3 {
+    match shape {
+        Wide => v3(4.1, 0.84, 1.34),
+        Square => v3(2.9, 0.84, 1.30),
+        Tall => v3(2.1, 0.88, 1.85),
+    }
+}
+
+/// The shape of the picture decides how the wish lies in the snow.
+@derive(Copy, Eq)
+pub enum Shape { Wide, Square, Tall }
+
+pub fn shape_of(aspect: f32) -> Shape { if aspect < 0.85 { .Tall } else if aspect < 1.3 { .Square } else { .Wide } }
+
+/// Breaks a line longer than `most` letters in two, at the space closest to its middle.
+pub fn two_lines(line: str, most: u64) -> (str, str) {
+    let raw: [u8] = line
+    let letters: u64 = 0
+    for _ in line.chars() { letters += 1 }
+    let best = raw.len()
+    if letters > most {
+        let off = raw.len()
+        for i in 1..raw.len() {
+            let from = if i * 2 > raw.len() { i * 2 - raw.len() } else { raw.len() - i * 2 }
+            if raw[i] == 32 && from < off {
+                off = from
+                best = i
+            }
+        }
+    }
+    if best == raw.len() { return (line.clone(), "") }
+    (std.text.from_utf8_lossy(raw[0..best]), std.text.from_utf8_lossy(raw[best + 1..raw.len()]))
+}
+
+test "a long wish takes two lines" {
+    assert two_lines("Yeni iliniz", 12) == ("Yeni iliniz", "")
+    assert two_lines("Yeni iliniz mübarək, Aysel!", 12) == ("Yeni iliniz", "mübarək, Aysel!")
+    assert two_lines("nospacesatallinhere", 12) == ("nospacesatallinhere", "")
 }
 
 fn blank(c: u32) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x3000 }
@@ -52,7 +93,7 @@ test "a greeting loses what could deceive or break the line" {
     assert greeting(b"\xff\xfeok") == "ok"
 }
 
-test "a greeting is cut to the width of the stand" {
+test "a greeting is cut to the width of the snow" {
     let long = ""
     for _ in 0..500u32 { long.push("ə") }
     let n: u64 = 0

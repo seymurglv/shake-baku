@@ -1,13 +1,15 @@
 namespace scene
 
-/// How the globe is held: where it is, how it leans and how fast both change.
+/// The globe on the snow. It rolls without slipping, so where it lies also says how it is turned: `x` to the right and
+/// `z` towards the eye, in radii of the ball, are the angle of its roll as well.
 @repr(C)
 @derive(Copy, Default)
 pub struct Pose {
-    pub x: f32, pub y: f32, pub roll: f32, pub pitch: f32, pub yaw: f32,
-    pub dx: f32, pub dy: f32, pub droll: f32, pub dpitch: f32, pub dyaw: f32,
+    pub x: f32, pub z: f32, pub dx: f32, pub dz: f32,
     /// Where the hand wants it, and whether there is a hand.
-    pub to_x: f32, pub to_y: f32, pub held: f32,
+    pub to_x: f32, pub to_z: f32, pub held: f32,
+    /// How much less than usual it may roll, on a narrow screen: from 0 to 1.
+    pub narrow: f32,
 }
 
 /// What the liquid feels while the glass moves around it.
@@ -18,69 +20,81 @@ pub struct Shove {
     pub spin: math.Vec3
 }
 
-fn spring(at: f32, speed: f32, to: f32, stiff: f32, damp: f32, dt: f32) -> f32 { speed + ((to - at) * stiff - speed * damp) * dt }
+/// How hard the weight in its belly pulls the globe upright, and how the snow slows it down.
+const WEIGHT: f32 = 15.0
+const DRAG: f32 = 1.5
+/// It never rolls farther than this, so the city always comes back.
+const FARTHEST: f32 = 2.2
 
 fn soft(x: f32, most: f32) -> f32 { most * std.f32.tanh(x / most) }
 
-/// Lets the globe follow the hand, or swing back to its place on the table.
+/// Lets the globe follow the hand, or rock back to its place: the city is light and the rock under it is heavy.
 pub fn Pose.step(mut p: Pose, dt: f32) -> Shove {
-    let old = p
-    let held = p.held > 0.5
-    let to_x = if held { soft(p.to_x, 0.55) } else { 0.0 }
-    let to_y = if held { soft(std.f32.max(p.to_y, 0.0), 0.45) } else { 0.0 }
-    let stiff: f32 = if held { 260.0 } else { 120.0 }
-    let damp: f32 = if held { 22.0 } else { 9.0 }
-    p.dx = spring(p.x, p.dx, to_x, stiff, damp, dt)
-    p.dy = spring(p.y, p.dy, to_y, stiff, damp, dt)
+    let (was_x, was_z) = (p.dx, p.dz)
+    let side = mix(1.5, 0.5, p.narrow)
+    let farthest = mix(FARTHEST, 1.1, p.narrow)
+    if p.held > 0.5 {
+        p.dx += ((soft(p.to_x, side) - p.x) * 170.0 - p.dx * 19.0) * dt
+        p.dz += ((soft(p.to_z, if p.to_z > 0.0 { 0.55 } else { 1.5 }) - p.z) * 170.0 - p.dz * 19.0) * dt
+    } else {
+        let far = std.f32.sqrt(p.x * p.x + p.z * p.z)
+        let pull = if far > 0.001 { WEIGHT * std.f32.sin(far) / far } else { WEIGHT }
+        p.dx -= (p.x * pull + p.dx * DRAG) * dt
+        p.dz -= (p.z * pull + p.dz * DRAG) * dt
+    }
     p.x += p.dx * dt
-    p.y += p.dy * dt
-    if p.y < 0.0 {
-        // The table.
-        p.y = 0.0
-        p.dy = std.f32.abs(p.dy) * 0.25
+    p.z += p.dz * dt
+    let far = std.f32.sqrt(p.x * p.x + p.z * p.z)
+    if far > farthest {
+        let back = farthest / far
+        p.x *= back
+        p.z *= back
+        p.dx *= -0.3
+        p.dz *= -0.3
     }
-    p.droll = spring(p.roll, p.droll, soft(-p.x * 0.45 - p.dx * 0.055, 0.42), 170.0, 13.0, dt)
-    p.dpitch = spring(p.pitch, p.dpitch, soft(p.y * 0.30 + p.dy * 0.035, 0.22), 170.0, 13.0, dt)
-    p.dyaw = spring(p.yaw, p.dyaw, soft(p.x * 0.8, 0.5), 90.0, 12.0, dt)
-    p.roll += p.droll * dt
-    p.pitch += p.dpitch * dt
-    p.yaw += p.dyaw * dt
     let k = 1.0 / dt
-    Shove {
-        push: v3((p.dx - old.dx) * k, (p.dy - old.dy) * k, 0.0),
-        spin: v3((p.dpitch - old.dpitch) * k, (p.dyaw - old.dyaw) * k, (p.droll - old.droll) * k),
-    }
+    let x = (p.dx - was_x) * k
+    let z = (p.dz - was_z) * k
+    Shove { push: v3(x, 0.0, z), spin: v3(z, 0.0, -x) }
 }
 
 /// A sudden knock, from a key or from the phone itself.
-pub fn Pose.knock(mut p: Pose, x: f32, y: f32) {
-    p.dx = std.f32.clamp(p.dx + x, -9.0, 9.0)
-    p.dy = std.f32.clamp(p.dy + y, -9.0, 9.0)
+pub fn Pose.knock(mut p: Pose, x: f32, z: f32) {
+    p.dx = std.f32.clamp(p.dx + x, -7.0, 7.0)
+    p.dz = std.f32.clamp(p.dz + z, -7.0, 7.0)
 }
 
-/// From the globe's own space to the room. A leaning globe stands on the edge of its foot.
+pub fn Pose.speed(p: Pose) -> f32 { std.f32.sqrt(p.dx * p.dx + p.dz * p.dz) }
+
+/// From the globe's own space to the world.
 pub fn Pose.model(p: Pose) -> math.Mat4 {
-    let lean = math.Mat3.from_rotation_z(p.roll).mul(math.Mat3.from_rotation_x(p.pitch))
-    let edge = std.f32.abs(std.f32.sin(p.roll)) + std.f32.abs(std.f32.sin(p.pitch))
-    let lift = 1.08 * edge + TABLE * (1.0 - std.f32.cos(p.roll) * std.f32.cos(p.pitch))
-    math.Mat4.from_mat3_translation(lean.mul(math.Mat3.from_rotation_y(p.yaw)), v3(p.x, p.y + lift, 0.0))
+    let far = std.f32.sqrt(p.x * p.x + p.z * p.z)
+    let axis = if far > 0.0001 { v3(p.z / far, 0.0, -p.x / far) } else { math.Vec3.X }
+    math.Mat4.from_mat3_translation(math.Mat3.from_axis_angle(axis, far), v3(p.x, 0.0, p.z))
 }
 
-/// Takes a direction from the room into the globe's own space.
+/// Takes a direction from the world into the globe's own space.
 pub fn unturn(m: math.Mat4, d: math.Vec3) -> math.Vec3 { m.transpose().transform_vector3(d) }
 
-test "a released globe comes to rest on the table" {
+test "a released globe rocks back upright" {
     let p = Pose.default()
     p.held = 1.0
-    p.to_x = 0.6
-    p.to_y = 0.4
+    p.to_x = 1.2
+    p.to_z = -0.4
     for _ in 0..60u32 { let _ = p.step(0.0166) }
-    assert p.x > 0.3
+    assert p.x > 0.7
     p.held = 0.0
-    for _ in 0..400u32 { let _ = p.step(0.0166) }
-    assert std.f32.abs(p.x) < 0.001
-    assert std.f32.abs(p.roll) < 0.001
-    assert p.y >= 0.0 && p.y < 0.001
+    for _ in 0..900u32 { let _ = p.step(0.0166) }
+    assert std.f32.abs(p.x) < 0.01 && std.f32.abs(p.z) < 0.01
+}
+
+test "the globe rolls and does not slip" {
+    let p = Pose { x: 0.3, ..Pose.default() }
+    let q = Pose { x: 0.31, ..Pose.default() }
+    // The point of the glass that touches the snow stands still.
+    let foot = unturn(p.model(), math.Vec3.NEG_Y)
+    let gone = q.model().transform_point3(foot).sub(p.model().transform_point3(foot))
+    assert std.f32.abs(gone.x) < 0.0002 && std.f32.abs(gone.y) < 0.0002
 }
 
 test "the wildest knocks keep the globe in sight" {
@@ -88,7 +102,6 @@ test "the wildest knocks keep the globe in sight" {
     for i in 0..600u32 {
         p.knock(hash(i) * 40.0 - 20.0, hash(i + 5000) * 40.0 - 20.0)
         let _ = p.step(0.0333)
-        assert std.f32.abs(p.x) < 1.5 && p.y < 1.5
-        assert std.f32.abs(p.roll) < 1.2
+        assert p.x * p.x + p.z * p.z < FARTHEST * FARTHEST + 0.01
     }
 }
