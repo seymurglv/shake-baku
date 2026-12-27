@@ -2,6 +2,8 @@
 
 ![A snow globe with Baku at night on a stand of gold, rubies and burgundy enamel](picture.jpg)
 
+**[shake-baku.vercel.app](https://shake-baku.vercel.app)**
+
 A snow globe with Baku, written in [Blood](https://blood-lang.org/). Grab it and shake. Shake it hard, and the bay rises over the quay. Flick the glass, and the wind Khazri clears the roofs. Scroll or pinch to look closer. Tap the stand, write a wish and send the link: the text lives in the link itself, and there is no server. Press F for a film of 22 seconds.
 
 The liquid, 60,000 flakes, the wind, the sea and its spray, the pendants that swing on the stand and the fire on the Flame Towers are computed in Blood, on one processor core. WebGL draws them.
