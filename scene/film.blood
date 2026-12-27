@@ -1,0 +1,174 @@
+namespace scene
+
+// The film: 22 seconds in which the camera shows the globe from a stone in its collar to the whole.
+
+pub const FILM_LONG: f32 = 22.0
+
+/// What the camera sees at one moment.
+@repr(C)
+@derive(Copy, Default)
+pub struct Shot {
+    pub eye: V3
+    pub target: V3
+    /// Half of the height that is seen, at distance one.
+    pub half: f32
+    /// How far the city is out of focus, from 0 to 1.
+    pub soft: f32
+    /// Light of the picture: the film begins and ends in the dark.
+    pub light: f32
+}
+
+const KEYS: [(f32, V3, V3, f32); 16] = [
+    // A ruby close by, the letters, and away.
+    (0.0, V3 { x: -0.30, y: -0.40, z: 1.60 }, V3 { x: -0.012, y: -0.622, z: 0.97 }, 0.080),
+    (1.3, V3 { x: 0.02, y: -0.50, z: 1.66 }, V3 { x: 0.010, y: -0.632, z: 0.97 }, 0.092),
+    (2.1, V3 { x: 0.42, y: -0.42, z: 2.20 }, V3 { x: 0.030, y: -0.80, z: 0.95 }, 0.190),
+    (2.9, V3 { x: 0.78, y: 0.20, z: 3.90 }, V3 { x: 0.0, y: -0.42, z: 0.20 }, 0.265),
+    // The whole globe, half a step around it.
+    (3.8, V3 { x: 0.75, y: 0.62, z: 4.90 }, V3 { x: 0.0, y: -0.24, z: 0.0 }, 0.292),
+    (5.2, V3 { x: 0.05, y: 0.92, z: 5.00 }, V3 { x: 0.0, y: -0.18, z: 0.0 }, 0.305),
+    // It is shaken.
+    (7.4, V3 { x: -0.25, y: 0.70, z: 4.55 }, V3 { x: 0.0, y: -0.20, z: 0.0 }, 0.290),
+    // Down to the bay, along the boulevard, to the Maiden Tower and the tree.
+    (9.0, V3 { x: -0.42, y: 0.08, z: 2.55 }, V3 { x: -0.10, y: -0.33, z: 0.24 }, 0.205),
+    (10.6, V3 { x: -0.10, y: -0.02, z: 1.95 }, V3 { x: 0.02, y: -0.345, z: 0.20 }, 0.165),
+    (12.0, V3 { x: 0.30, y: 0.02, z: 1.98 }, V3 { x: 0.06, y: -0.31, z: 0.10 }, 0.185),
+    // The Flame Towers.
+    (13.4, V3 { x: 0.18, y: 0.10, z: 2.55 }, V3 { x: -0.10, y: -0.08, z: -0.20 }, 0.250),
+    (15.6, V3 { x: -0.22, y: 0.20, z: 2.75 }, V3 { x: -0.12, y: -0.03, z: -0.20 }, 0.265),
+    // The greeting.
+    (17.0, V3 { x: -0.75, y: -0.30, z: 3.50 }, V3 { x: -0.02, y: -0.90, z: 0.90 }, 0.262),
+    (18.6, V3 { x: 0.50, y: -0.38, z: 3.55 }, V3 { x: 0.02, y: -0.91, z: 0.90 }, 0.262),
+    // The last frame is where the page itself stands.
+    (20.6, V3 { x: 0.0, y: 1.02, z: 5.0 }, V3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
+    (22.0, V3 { x: 0.0, y: 1.02, z: 5.0 }, V3 { x: 0.0, y: -0.264, z: 0.0 }, 0.277),
+]
+
+/// A smooth way through four numbers, of which the middle two are at 0 and 1 and `before`, `after` say when the others are.
+fn curve(a: f32, b: f32, c: f32, d: f32, before: f32, after: f32, t: f32) -> f32 {
+    let go = (c - a) / (1.0 + before)
+    let come = (d - b) / (1.0 + after)
+    let t2 = t * t
+    let t3 = t2 * t
+    (2.0 * t3 - 3.0 * t2 + 1.0) * b + (t3 - 2.0 * t2 + t) * go + (3.0 * t2 - 2.0 * t3) * c + (t3 - t2) * come
+}
+
+fn curve3(a: V3, b: V3, c: V3, d: V3, before: f32, after: f32, t: f32) -> V3 {
+    v3(curve(a.x, b.x, c.x, d.x, before, after, t), curve(a.y, b.y, c.y, d.y, before, after, t), curve(a.z, b.z, c.z, d.z, before, after, t))
+}
+
+pub fn shot(time: f32) -> Shot {
+    let t = std.f32.clamp(time, 0.0, FILM_LONG - 0.001)
+    let i: u64 = 1
+    while i + 1 < KEYS.len() && KEYS[i].0 <= t { i += 1 }
+    let a = KEYS[if i > 1 { i - 2 } else { 0 }]
+    let b = KEYS[i - 1]
+    let c = KEYS[i]
+    let d = KEYS[if i + 1 < KEYS.len() { i + 1 } else { i }]
+    let long = c.0 - b.0
+    let before = (b.0 - a.0) / long
+    let after = (d.0 - c.0) / long
+    let k = (t - b.0) / long
+    Shot {
+        eye: curve3(a.1, b.1, c.1, d.1, before, after, k),
+        target: curve3(a.2, b.2, c.2, d.2, before, after, k),
+        half: curve(a.3, b.3, c.3, d.3, before, after, k),
+        soft: std.f32.smoothstep(7.4, 8.2, t) * std.f32.smoothstep(9.6, 8.5, t),
+        light: std.f32.smoothstep(0.0, 0.45, t) * std.f32.smoothstep(FILM_LONG, FILM_LONG - 0.40, t),
+    }
+}
+
+/// The hand of the film: where it holds the globe, or nothing while it stands.
+pub fn film_hand(t: f32) -> Option<(f32, f32)> {
+    if t < 5.0 || t > 6.95 { return .None }
+    // It takes the globe, leans it back a little, lifts it, and then throws it from side to side.
+    let ready = std.f32.smoothstep(5.0, 5.35, t)
+    let lift = std.f32.smoothstep(5.20, 5.55, t)
+    let power = std.f32.smoothstep(5.35, 5.75, t) * std.f32.smoothstep(7.0, 6.45, t)
+    .Some((-0.05 * ready + 0.36 * power * std.f32.sin((t - 5.35) * 13.5), 0.20 * lift + 0.10 * power * std.f32.sin((t - 5.35) * 19.0)))
+}
+
+/// How much of the Flame Towers shows the flag, from 0 to 1. `film` is below zero in ordinary life, where it comes by itself.
+pub fn flag_light(time: f32, film: f32) -> f32 {
+    let t = if film >= 0.0 { film } else { time - 48.0 * std.f32.floor(time / 48.0) - 10.0 }
+    std.f32.smoothstep(13.3, 14.5, t) * std.f32.smoothstep(19.2, 17.6, t)
+}
+
+/// Where the light stands that travels around the setting, as an angle from the front.
+pub fn glint(time: f32, film: f32) -> f32 {
+    if film < 0.0 { return (time - 11.0 * std.f32.floor(time / 11.0)) * 0.62 - 1.9 }
+    if film < 5.0 { -0.42 + film * 0.42 } else if film < 19.2 { (film - 15.9) * 0.55 - 0.65 } else { (film - 20.9) * 1.1 }
+}
+
+pub const SPARKS: u64 = 960
+
+/// A firework behind the skyline: gold sparks fly out, stand for a moment as an eight-pointed star and sink. Four floats
+/// each: place and light. Answers whether there is anything to see.
+pub fn firework(mut out: [f32], t: f32) -> bool {
+    let age = t - 13.9
+    if age < 0.0 || age > 3.4 { return false }
+    let middle = v3(0.36, 0.33, -0.30)
+    let rise = std.f32.min(age / 0.55, 1.0)
+    let burst = std.f32.max(age - 0.55, 0.0)
+    let open = 1.0 - std.f32.exp(-burst * 3.4)
+    let i: u64 = 0
+    let n: u32 = 0
+    while i + 4 <= out.len() {
+        n += 1
+        let part = hash(n * 3 + 60)
+        let p = if burst <= 0.0 {
+            // One spark climbs with a short tail.
+            let back = 0.10 * part
+            v3(middle.x, mix(-0.36, middle.y, 1.0 - (1.0 - rise + back) * (1.0 - rise + back)), middle.z)
+        } else {
+            // The outline of two squares, one turned by an eighth, and a ring inside.
+            let a = hash(n * 3 + 61) * std.f32.TAU
+            let quarter = std.f32.TAU / 4.0
+            let turn: f32 = if n % 2 == 0 { std.f32.PI / 4.0 } else { 0.0 }
+            let b = a + turn - quarter * std.f32.floor((a + turn) / quarter + 0.5)
+            let r = if n % 5 == 0 { 0.070 * std.f32.sqrt(part) } else { 0.185 * 0.7071 / std.f32.cos(b) }
+            let (s, c) = std.f32.sin_cos(a)
+            let fly = r * open * (0.985 + 0.03 * part)
+            let sink = 0.045 * burst * burst * (0.6 + 0.8 * part)
+            v3(middle.x + c * fly, middle.y + s * fly - sink, middle.z + (part - 0.5) * 0.03 * open)
+        }
+        out[i] = p.x
+        out[i + 1] = p.y
+        out[i + 2] = p.z
+        let fade = std.f32.smoothstep(2.6, 1.0, burst + part * 0.8)
+        let twinkle = if burst > 1.0 { 0.55 + 0.45 * std.f32.sin(age * 31.0 + part * 90.0) } else { 1.0 }
+        out[i + 3] = if burst <= 0.0 { if n % 16 == 0 { 0.9 * (1.0 - part) } else { 0.0 } } else { fade * twinkle * 0.8 }
+        i += 4
+    }
+    true
+}
+
+test "the camera of the film never enters the globe or the table" {
+    for i in 0..2200u32 {
+        let s = shot(i.to_f32() * 0.01)
+        assert s.eye.dot(s.eye) > 1.5
+        assert s.eye.y > TABLE + 0.2
+        assert s.half > 0.07 && s.half < 0.34
+    }
+}
+
+test "the camera of the film moves without jumps" {
+    let last = shot(0.0).eye
+    for i in 1..1320u32 {
+        let now = shot(i.to_f32() / 60.0).eye
+        let go = now.sub(last)
+        assert std.f32.sqrt(go.dot(go)) < 0.05
+        last = now
+    }
+}
+
+test "the firework stays inside the glass" {
+    let out: [f32; 3840] = [0.0; 3840]
+    for k in 0..40u32 {
+        let _ = firework(mut out, 13.9 + k.to_f32() * 0.085)
+        for i in 0..SPARKS {
+            let p = v3(out[i * 4], out[i * 4 + 1], out[i * 4 + 2])
+            assert p.dot(p) < 0.92
+        }
+    }
+}

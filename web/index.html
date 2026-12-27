@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050812">
+<meta name="description" content="Baku in a snow globe. Shake it, call the wind, write a wish and send it.">
+<title>Shake Baku</title>
+<meta property="og:title" content="Shake Baku">
+<meta property="og:description" content="Baku in a snow globe. Shake it, call the wind, write a wish and send it.">
+<meta property="og:image" content="https://shake-baku.vercel.app/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="globe.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="stylesheet" href="globe.css">
+<canvas id="globe" tabindex="0" role="application" aria-label="A snow globe with Baku at night on a stand of gold, rubies and enamel" aria-describedby="help"></canvas>
+<p id="help" class="unseen">Press an arrow key to push the globe, Space to shake it, Shift and an arrow for the wind Khazri, plus and minus to come closer or step back, F for the film.</p>
+<input id="words" class="unseen" maxlength="72" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-label="A name or a wish on the stand">
+<p id="hint">Shake it hard. Flick the glass for wind. Scroll or pinch to look closer.</p>
+<footer>
+  <p id="speed"></p>
+  <button id="feel" hidden>Shake with the phone</button>
+  <button id="film">Watch the film</button>
+  <button id="link">Copy link</button>
+</footer>
+<script type="module" src="globe.js"></script>
+</html>

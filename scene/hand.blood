@@ -1,0 +1,238 @@
+namespace scene
+
+/// The hand on the globe: the pointer, what it holds and the wind it calls.
+@repr(C)
+@derive(Copy, Default)
+pub struct Hand {
+    pub pose: Pose,
+    pub wind_x: f32, pub wind_z: f32,
+    /// The last place of the pointer in front of the globe, its speed, and where a press began.
+    pub at_x: f32, pub at_y: f32, pub go_x: f32, pub go_y: f32,
+    from_x: f32, from_y: f32, path: f32,
+    pub pressed: f32, hit: u32,
+    pub view: View,
+}
+
+/// The mean time between frames, and how much work was already taken off.
+@repr(C)
+@derive(Copy, Default)
+pub struct Pace { mean: f32, patience: f32, level: u32 }
+
+/// Half of the height that is seen, at distance one.
+const HALF_VIEW: f32 = 0.277
+
+/// On a narrow screen the view opens until the stand fits.
+pub fn half_view(aspect: f32) -> f32 { std.f32.max(HALF_VIEW, 0.244 / aspect) }
+
+pub fn eye() -> V3 { v3(0.0, 1.02, 5.0) }
+
+pub fn target() -> V3 { v3(0.0, -0.264, 0.0) }
+
+/// The part of the picture that is seen: its middle, from -1 to 1 in the whole picture, and how much closer it is than
+/// the whole, as a power of two. The picture moves softly after what was asked for.
+@repr(C)
+@derive(Copy, Default)
+pub struct View { x: f32, y: f32, near: f32, to_x: f32, to_y: f32, to_near: f32 }
+
+const NEAREST: f32 = 2.4
+
+pub fn View.scale(v: View) -> f32 { std.f32.exp2(v.near) }
+
+pub fn View.is_near(v: View) -> bool { v.to_near > 0.05 }
+
+pub fn View.middle(v: View) -> (f32, f32) { (v.x, v.y) }
+
+/// Comes closer by `by`; the place under the pointer stays where it is. `x` and `y` are parts of the screen from 0 to 1.
+pub fn View.zoom(mut v: View, x: f32, y: f32, by: f32) {
+    let px = x * 2.0 - 1.0
+    let py = 1.0 - y * 2.0
+    let before = std.f32.exp2(-v.to_near)
+    v.to_near = std.f32.clamp(v.to_near + by, 0.0, NEAREST)
+    let after = std.f32.exp2(-v.to_near)
+    v.to_x += px * (before - after)
+    v.to_y += py * (before - after)
+    v.hold()
+}
+
+/// Moves what is seen by parts of the screen.
+pub fn View.pan(mut v: View, x: f32, y: f32) {
+    let k = 2.0 * std.f32.exp2(-v.to_near)
+    v.to_x -= x * k
+    v.to_y += y * k
+    v.hold()
+}
+
+fn View.hold(mut v: View) {
+    let room = 1.0 - std.f32.exp2(-v.to_near)
+    v.to_x = std.f32.clamp(v.to_x, -room, room)
+    v.to_y = std.f32.clamp(v.to_y, -room, room)
+}
+
+pub fn View.step(mut v: View, dt: f32) {
+    let k = 1.0 - std.f32.exp(-14.0 * dt)
+    // The three move together, so the place under the pointer does not swim.
+    let old = std.f32.exp2(-v.near)
+    let now = old + (std.f32.exp2(-v.to_near) - old) * k
+    v.near = -std.f32.log2(now)
+    v.x += (v.to_x - v.x) * k
+    v.y += (v.to_y - v.y) * k
+}
+
+/// Cuts a part out of a picture: the part around (`x`, `y`) fills the whole of it.
+pub fn crop(m: [f32; 16], x: f32, y: f32, scale: f32) -> [f32; 16] {
+    let cut: [f32; 16] = [scale, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x * scale, -y * scale, 0.0, 1.0]
+    mat_mul(cut, m)
+}
+
+/// Where a line of sight that enters the ball meets the picture of the inside, as the glass bends it.
+/// `see` is the eye and `d` the direction, both in the space of the globe.
+pub fn lens(see: V3, d: V3, inside: [f32; 16]) -> (f32, f32) {
+    let b = see.dot(d)
+    let p = see.add(d.scale(-b - std.f32.sqrt(std.f32.max(b * b - see.dot(see) + 1.0, 0.0)))).unit()
+    let eta: f32 = 1.0 / 1.17
+    let c = -p.dot(d)
+    let k = std.f32.max(1.0 - eta * eta * (1.0 - c * c), 0.0)
+    let r = d.scale(eta).add(p.scale(eta * c - std.f32.sqrt(k)))
+    let f = see.unit()
+    let q = p.sub(r.scale(p.dot(f) / r.dot(f)))
+    let w = inside[3] * q.x + inside[7] * q.y + inside[11] * q.z + inside[15]
+    ((inside[0] * q.x + inside[4] * q.y + inside[8] * q.z + inside[12]) / w, (inside[1] * q.x + inside[5] * q.y + inside[9] * q.z + inside[13]) / w)
+}
+
+/// Where a pointer, given in parts of the screen from 0 to 1, touches the upright plane through the globe.
+pub fn Hand.aim(h: Hand, x: f32, y: f32, aspect: f32) -> (f32, f32) {
+    let half = half_view(aspect)
+    let far = eye().sub(target())
+    let reach = std.f32.sqrt(far.dot(far)) * half
+    let k = 1.0 / h.view.scale()
+    (((x * 2.0 - 1.0) * k + h.view.x) * reach * aspect, target().y + ((1.0 - y * 2.0) * k + h.view.y) * reach)
+}
+
+/// What is at this place: 0 nothing, 1 the glass, 2 the stand.
+pub fn Hand.over(h: Hand, x: f32, y: f32) -> u32 {
+    let px = x - h.pose.x
+    let py = y - h.pose.y
+    if px * px + py * py < 1.02 { 1 } else if std.f32.abs(px) < 1.14 && py < 0.0 && py > -1.46 { 2 } else { 0 }
+}
+
+/// Takes hold of what is at this place and answers what it is.
+pub fn Hand.press(mut h: Hand, x: f32, y: f32) -> u32 {
+    h.hit = h.over(x, y)
+    h.at_x = x
+    h.at_y = y
+    h.from_x = x
+    h.from_y = y
+    h.path = 0.0
+    h.pressed = 0.0
+    if h.hit != 0 {
+        h.pose.held = 1.0
+        h.pose.to_x = h.pose.x
+        h.pose.to_y = h.pose.y
+    }
+    h.hit
+}
+
+/// Follows the pointer. With the button up it only stirs the liquid in front.
+pub fn Hand.follow(mut h: Hand, x: f32, y: f32) {
+    let dx = x - h.at_x
+    let dy = y - h.at_y
+    h.at_x = x
+    h.at_y = y
+    h.path += std.f32.sqrt(dx * dx + dy * dy)
+    if h.pose.held > 0.5 {
+        h.pose.to_x += dx
+        h.pose.to_y += dy
+    } else {
+        h.go_x = std.f32.clamp(h.go_x + dx * 9.0, -2.0, 2.0)
+        h.go_y = std.f32.clamp(h.go_y + dy * 9.0, -2.0, 2.0)
+    }
+}
+
+/// Lets go. One quick straight stroke along the glass calls the wind. Answers 1 for the wind and 2 for a tap on the stand.
+pub fn Hand.release(mut h: Hand) -> u32 {
+    let dx = h.at_x - h.from_x
+    let dy = h.at_y - h.from_y
+    let straight = std.f32.sqrt(dx * dx + dy * dy)
+    let hit = h.hit
+    h.hit = 0
+    h.pose.held = 0.0
+    if hit == 2 && h.path < 0.05 { return 2 }
+    if hit == 1 && h.pressed < 0.32 && straight > 0.30 && straight > h.path * 0.85 {
+        h.blow(dx / straight, -dy / straight * 0.8, 0.9 + std.f32.min(straight, 1.2) * 0.6)
+        return 1
+    }
+    0
+}
+
+pub fn Hand.blow(mut h: Hand, x: f32, z: f32, power: f32) {
+    h.wind_x = std.f32.clamp(h.wind_x + x * power, -1.8, 1.8)
+    h.wind_z = std.f32.clamp(h.wind_z + z * power, -1.8, 1.8)
+}
+
+/// Watches the time between frames and takes work off when the device cannot keep up: 0 is full quality, 4 the least.
+pub fn Pace.watch(mut h: Pace, between: f32) -> u32 {
+    // A pause of the page or one long frame says nothing about speed.
+    if between > 0.0 && between < 0.5 {
+        h.mean = if h.mean == 0.0 { between } else { h.mean + (between - h.mean) * 0.04 }
+        h.patience = if h.mean > 0.0215 { h.patience + between } else { 0.0 }
+        if h.patience > 1.2 && h.level < 4 {
+            h.level += 1
+            h.patience = 0.0
+            h.mean = 0.0167
+        }
+    }
+    h.level
+}
+
+test "a press finds the glass, the stand and the room" {
+    let h = Hand.default()
+    assert h.press(0.0, 0.2) == 1
+    assert h.press(0.1, -1.1) == 2
+    assert h.press(1.5, 0.0) == 0
+    assert h.pose.held == 1.0 || h.hit == 0
+}
+
+test "one quick stroke is the wind, a long shake is not" {
+    let h = Hand.default()
+    let _ = h.press(-0.5, 0.0)
+    for i in 1..11u32 { h.follow(-0.5 + i.to_f32() * 0.1, 0.0) }
+    h.pressed = 0.2
+    assert h.release() == 1
+    assert h.wind_x > 0.5
+    h.wind_x = 0.0
+    let _ = h.press(-0.5, 0.0)
+    for i in 0..60u32 { h.follow(0.5 * std.f32.sin(i.to_f32()), 0.0) }
+    h.pressed = 1.0
+    assert h.release() == 0
+    assert h.wind_x == 0.0
+}
+
+test "a tap on the stand asks for the inscription" {
+    let h = Hand.default()
+    let _ = h.press(0.0, -1.1)
+    assert h.release() == 2
+}
+
+test "work is taken off only when frames stay slow" {
+    let h = Pace.default()
+    for _ in 0..600u32 { let _ = h.watch(0.0167) }
+    assert h.level == 0
+    let _ = h.watch(5.0)
+    assert h.level == 0
+    for _ in 0..120u32 { let _ = h.watch(0.040) }
+    assert h.level > 0
+}
+
+test "coming closer keeps the place under the pointer" {
+    let h = Hand.default()
+    let (x0, y0) = h.aim(0.7, 0.6, 1.5)
+    h.view.zoom(0.7, 0.6, 1.5)
+    for _ in 0..200u32 { h.view.step(0.0166) }
+    let (x1, y1) = h.aim(0.7, 0.6, 1.5)
+    assert std.f32.abs(x1 - x0) < 0.002
+    assert std.f32.abs(y1 - y0) < 0.002
+    h.view.zoom(0.1, 0.1, -9.0)
+    for _ in 0..300u32 { h.view.step(0.0166) }
+    assert std.f32.abs(h.view.scale() - 1.0) < 0.001
+    assert std.f32.abs(h.view.x) < 0.001
+}

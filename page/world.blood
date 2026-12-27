@@ -1,0 +1,26 @@
+namespace page
+
+/// Everything the page remembers between frames, apart from the big arrays.
+@repr(C)
+@derive(Copy, Default)
+pub struct World {
+    city: u32, lamps: u32, stand: u32, glass: u32, flakes: u32, spray: u32, screen: u32, water: u32,
+    street: u32, snow: u32, fire: u32, sea_map: u32, words: u32, sparks: u32, smoke: u32,
+    draw_city: u32, draw_depth: u32, draw_water: u32, draw_points: u32, draw_blur: u32,
+    draw_room: u32, draw_stand: u32, draw_glass: u32,
+    inside: u32, mirrored: u32, glow_a: u32, glow_b: u32, size: u32,
+    frame: u32, flying: u32,
+    time: f32, flame_time: f32,
+    hand: scene.Hand,
+    /// What the liquid felt in the last step.
+    shoved: scene.Shove,
+    sea: scene.Sea,
+    /// How wide the inscription is, and whether it is being written.
+    wide: f32,
+    focus: f32,
+    pace: scene.Pace,
+    /// Where the film is, in seconds, or below zero while there is none.
+    film: f32,
+    /// Rises when somebody shakes the globe, so that the stones answer with light.
+    glint: f32,
+}

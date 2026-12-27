@@ -1,0 +1,10 @@
+/// The page: draws the scene with WebGL and answers the browser.
+Package {
+    name: "page"
+    version: "0.1.0"
+    deps: [Dep { name: "scene" }]
+    ffi: Ffi {
+        symbols: ["globe_*", "gl_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

@@ -1,0 +1,45 @@
+@font-face {
+  font-family: "Alegreya";
+  font-weight: 700;
+  src: url(alegreya.woff2) format("woff2");
+}
+
+:root { color-scheme: dark; --gold: #d8b36a; --dim: #9aa3b8; --room: #050812 }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none }
+body { background: var(--room); color: var(--dim); font: 700 17px/1.3 "Alegreya", serif; -webkit-tap-highlight-color: transparent }
+::selection { background: #760d24; color: #fff }
+
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; opacity: 0; transition: opacity 1.2s cubic-bezier(.16, 1, .3, 1) }
+.ready canvas { opacity: 1 }
+canvas:focus { outline: none }
+canvas:focus-visible { outline: 2px solid var(--gold); outline-offset: -6px; border-radius: 14px }
+
+/* The inscription is drawn on the stand; this field only takes the keys. 16px keeps phones from zooming in. */
+.unseen { position: fixed; left: 50%; bottom: 20%; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; overflow: hidden; pointer-events: none }
+
+#hint { position: fixed; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); margin: 0 auto; padding: 0 20px; max-width: 24em; text-align: center; text-wrap: balance; pointer-events: none; transition: opacity .8s }
+.known #hint, .near #hint, .near #speed, .filmed #hint, .filmed footer { opacity: 0 }
+.near button { background: #050812c0 }
+.failed #hint { inset: 40% 0 auto; color: var(--gold) }
+.failed footer { display: none }
+
+footer { transition: opacity .6s; position: fixed; inset: auto 0 0; display: flex; align-items: center; gap: 8px; padding: 0 20px calc(12px + env(safe-area-inset-bottom)); pointer-events: none }
+#speed { transition: opacity .3s; margin: 0 auto 0 0; font-size: 15px; font-variant-numeric: tabular-nums }
+button { white-space: nowrap; min-height: 44px; padding: 0 14px; margin-right: -14px; border: 0; border-radius: 22px; background: none; color: var(--gold); font: inherit; cursor: pointer; pointer-events: auto; transition: color .2s, background-color .2s }
+#feel { margin-right: -14px }
+button:hover { color: #ffd9a3; background: #ffffff0f }
+button:active { background: #ffffff1c }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px }
+
+@media (max-aspect-ratio: 3/4) {
+  footer { flex-wrap: wrap; justify-content: center; gap: 0 4px; padding-inline: 8px }
+  #speed { order: 1; flex-basis: 100%; margin: 0; text-align: center }
+  #hint { inset: calc(5vh + env(safe-area-inset-top)) 0 auto }
+  button { margin: 0 }
+}
+@media (min-aspect-ratio: 3/4) { #hint { inset: 20px auto auto 0; max-width: 9em; text-align: left } #speed { max-width: 8em } }
+@media (min-aspect-ratio: 3/4) and (max-aspect-ratio: 6/5) { #speed { visibility: hidden } }
+@media (min-aspect-ratio: 3/2) { #speed { max-width: none } #hint { inset: auto auto calc(52px + env(safe-area-inset-bottom)) 0; max-width: min(16em, 50vw - 40vh - 30px); text-align: left; text-wrap: wrap } }
+/* A phone on its side: the buttons stand one above the other beside the globe. */
+@media (min-aspect-ratio: 3/2) and (max-height: 500px) { #speed { max-width: 24vw } #feel, #film { position: absolute; right: 20px; bottom: calc(100px + env(safe-area-inset-bottom)) } #film { bottom: calc(56px + env(safe-area-inset-bottom)) } }
+@media (prefers-reduced-motion: reduce) { canvas, #hint, footer, button { transition: none } }

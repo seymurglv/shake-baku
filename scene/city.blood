@@ -1,0 +1,654 @@
+namespace scene
+
+// The globe has radius 1 and its centre at zero. x goes right, y up, z towards the viewer, who looks from the sea.
+// From left to right the landmarks stand in the order in which the bay shows them. Their heights keep the real
+// proportions inside each landmark; between landmarks the small ones are enlarged, as on any souvenir.
+
+/// The level of the sea.
+pub const SEA: f32 = -0.45
+
+/// The radius of the ground inside the glass.
+pub const GROUND_RADIUS: f32 = 0.868
+
+const QUAY: f32 = 0.024
+
+const SAND: Paint = Paint { r: 0.62, g: 0.49, b: 0.34, material: PLAIN }
+const MASONRY: Paint = Paint { r: 0.66, g: 0.50, b: 0.33, material: STONE }
+const GILT: Paint = Paint { r: 0.80, g: 0.56, b: 0.22, material: GOLD }
+const WHITE: Paint = Paint { r: 0.90, g: 0.90, b: 0.92, material: SHELL }
+
+/// Light that falls on the streets.
+@derive(Copy)
+pub struct Lamp {
+    pub at: V3
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub reach: f32
+    /// Whether the lamp itself is seen, not only its light.
+    pub bare: bool
+}
+
+pub struct City {
+    pub mesh: Mesh
+    pub lamps: Vec<Lamp>
+}
+
+/// The bay is a crescent, so the shore comes forward on both sides.
+pub fn shore(x: f32) -> f32 { 0.22 + 0.55 * x * x }
+
+fn bump(x: f32, z: f32, cx: f32, cz: f32, wx: f32, wz: f32) -> f32 {
+    let a = (x - cx) / wx
+    let b = (z - cz) / wz
+    std.f32.exp(-(a * a + b * b))
+}
+
+/// The height of the land: a quay by the water and the hill of the Flame Towers and the TV tower behind it.
+pub fn land(x: f32, z: f32) -> f32 {
+    let hill = 0.17 * bump(x, z, -0.32, -0.40, 0.42, 0.30)
+    let rise = std.f32.smoothstep(0.0, 0.25, shore(x) - z)
+    SEA + QUAY + hill * rise
+}
+
+/// Where a building stands, how it is turned and how large its own unit is.
+@derive(Copy)
+struct Site {
+    foot: V3
+    angle: f32
+    size: f32
+}
+
+fn Site.at(s: Site, p: V3) -> V3 { s.foot.add(p.scale(s.size).turn(s.angle)) }
+
+/// A point of an upright ring whose axis runs along the building at `height`.
+fn Site.ring(s: Site, height: f32, x: f32, radius: f32, u: f32) -> V3 {
+    let (up, k) = std.f32.sin_cos(u * std.f32.TAU)
+    s.at(v3(x, height + up * radius * 0.97, k * radius))
+}
+
+fn on_land(x: f32, z: f32) -> V3 { v3(x, land(x, z), z) }
+
+fn City.lamp(mut c: City, at: V3, r: f32, g: f32, b: f32, reach: f32, bare: bool) {
+    c.lamps.push(Lamp { at, r, g, b, reach, bare })
+}
+
+fn ground(mut c: City) {
+    let edge: f32 = 0.711
+    let soil = Paint { r: 0.20, g: 0.18, b: 0.16, material: GROUND }
+    let side = std.f32.acos(edge / GROUND_RADIUS)
+    c.mesh.grid(72, 56, v3(0.0, -3.0, 0.0), soil) { u, v =>
+        let x = mix(-edge, edge, u)
+        let turn = mix(std.f32.PI + side, -side, u)
+        let (s, k) = std.f32.sin_cos(turn)
+        let back_x = k * GROUND_RADIUS
+        let back_z = -s * GROUND_RADIUS
+        on_land(mix(x, back_x, v), mix(shore(x), back_z, v))
+    }
+    let wall = Paint { r: 0.40, g: 0.33, b: 0.26, material: STONE, u: 240.0, v: 4.0 }
+    c.mesh.grid(72, 1, v3(0.0, SEA, -2.0), wall) { u, v =>
+        let x = mix(-edge, edge, u)
+        v3(x, SEA - 0.01 + v * (0.012 + QUAY), shore(x) + 0.003)
+    }
+    // The boulevard: a balustrade of lights along the water.
+    for i in 0..41u32 {
+        let x = mix(-0.69, 0.69, i.to_f32() / 40.0)
+        let z = shore(x) - 0.018
+        let p = on_land(x, z)
+        c.mesh.block(p, 0.0022, 0.026, 0.0022, 0.0, 1.0, Paint { r: 0.2, g: 0.18, b: 0.16, material: PLAIN })
+        c.lamp(p.add(v3(0.0, 0.028, 0.0)), 1.0, 0.72, 0.38, 0.055, true)
+    }
+    // A railing with two bars at the edge of the water, and benches that look at the sea.
+    let iron = Paint { r: 0.34, g: 0.28, b: 0.20, material: PLAIN }
+    for i in 0..132u32 {
+        let a = mix(-0.69, 0.69, i.to_f32() / 132.0)
+        let b = mix(-0.69, 0.69, (i + 1).to_f32() / 132.0)
+        let p = on_land(a, shore(a) - 0.0015)
+        let q = on_land(b, shore(b) - 0.0015)
+        c.mesh.bar(p, p.add(v3(0.0, 0.0078, 0.0)), if i % 6 == 0 { 0.0008 } else { 0.0003 }, iron)
+        for y in [0.0040f32, 0.0078] { c.mesh.bar(p.add(v3(0.0, y, 0.0)), q.add(v3(0.0, y, 0.0)), 0.00035, iron) }
+    }
+    let oak = Paint { r: 0.30, g: 0.17, b: 0.09, material: PLAIN }
+    for i in 0..18u32 {
+        let x = mix(-0.66, 0.66, (i.to_f32() + 0.5) / 18.0)
+        let site = Site { foot: on_land(x, shore(x) - 0.024), angle: -std.f32.atan(1.1 * x), size: 1.0 }
+        c.mesh.block(site.at(v3(0.0, 0.0030, 0.0)), 0.0130, 0.0009, 0.0042, site.angle, 1.0, oak)
+        c.mesh.block(site.at(v3(0.0, 0.0042, -0.0021)), 0.0130, 0.0036, 0.0007, site.angle, 1.0, oak)
+        for side in [-0.0055f32, 0.0055] { c.mesh.block(site.at(v3(side, 0.0, 0.0)), 0.0008, 0.0030, 0.0040, site.angle, 1.0, iron) }
+    }
+    // A small round fountain with light in the water.
+    let basin = on_land(0.375, shore(0.375) - 0.052)
+    c.mesh.lathe(basin, 24, [(0.0, 0.0150), (0.0050, 0.0150), (0.0050, 0.0130), (0.0034, 0.0130), (0.0034, 0.0)], SAND)
+    c.mesh.lathe(basin.add(v3(0.0, 0.0034, 0.0)), 14, [(0.0, 0.0020), (0.0080, 0.0012), (0.0088, 0.0062), (0.0098, 0.0064), (0.0092, 0.0)], SAND)
+    for i in 0..10u32 {
+        let (s, k) = std.f32.sin_cos(i.to_f32() / 10.0 * std.f32.TAU)
+        let from = basin.add(v3(k * 0.0060, 0.0128, s * 0.0060))
+        let bend = basin.add(v3(k * 0.0088, 0.0118, s * 0.0088))
+        for (a, b) in [(from, bend), (bend, basin.add(v3(k * 0.0108, 0.0036, s * 0.0108)))] { c.mesh.bar(a, b, 0.0003, Paint { r: 0.45, g: 0.62, b: 0.75, material: LAMP }) }
+    }
+    c.lamp(basin.add(v3(0.0, 0.01, 0.0)), 0.55, 0.75, 1.0, 0.045, false)
+}
+
+/// The left and right edges of a Flame Tower at height `t`, both from 0 to 1, for a tower one unit tall.
+/// Measured from a photograph: one side runs almost straight to the tip, the other bends over to meet it.
+fn flame_edges(t: f32) -> (f32, f32) {
+    let foot = 0.93 + 0.07 * std.f32.smoothstep(0.0, 0.3, t)
+    let left = (-0.205 + 0.085 * std.f32.pow(t, 2.2)) * foot
+    let bend = std.f32.sqrt(std.f32.max(0.0, 1.0 - std.f32.pow(t, 2.5)))
+    let right = -0.120 + (0.325 * foot) * bend
+    (left, std.f32.max(right, left + 0.001))
+}
+
+fn flame_tower(mut c: City, x: f32, z: f32, h: f32, angle: f32, mirror: f32) {
+    let foot = on_land(x, z).sub(v3(0.0, 0.01, 0.0))
+    let glass = Paint { r: 0.05, g: 0.07, b: 0.11, material: FLAME }
+    c.mesh.grid(40, 44, foot.add(v3(0.0, h * 0.45, 0.0)), glass) { u, v =>
+        // Rows crowd towards the tip, where the outline bends most.
+        let t = 1.0 - (1.0 - v) * (1.0 - v) * (0.55 + 0.45 * (1.0 - v))
+        let (left, right) = flame_edges(t)
+        let half = (right - left) * 0.5
+        let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
+        let deep = 0.165 * std.f32.sqrt(std.f32.max(0.0, 1.0 - std.f32.pow(t, 3.0))) + 0.002
+        let p = v3(((left + right) * 0.5 + half * k) * mirror, t, deep * s)
+        foot.add(p.scale(h).turn(angle))
+    }
+    c.lamp(foot.add(v3(0.0, 0.05, h * 0.2)), 1.0, 0.42, 0.14, 0.20, false)
+}
+
+fn flame_towers(mut c: City) {
+    // 182, 165 and 161 metres.
+    flame_tower(mut c, -0.375, -0.29, 0.72, 0.15, 1.0)
+    flame_tower(mut c, -0.125, -0.52, 0.72 * 165.0 / 182.0, 0.9, 1.0)
+    flame_tower(mut c, 0.10, -0.29, 0.72 * 161.0 / 182.0, -0.15, -1.0)
+    // The low podium between them.
+    let p = on_land(-0.14, -0.33)
+    c.mesh.block(p.sub(v3(0.0, 0.02, 0.0)), 0.30, 0.055, 0.12, 0.0, 0.014, Paint { r: 0.35, g: 0.36, b: 0.40, material: WINDOWS })
+}
+
+fn tv_tower(mut c: City) {
+    let foot = on_land(-0.665, -0.16).sub(v3(0.0, 0.01, 0.0))
+    let h: f32 = 0.90
+    // Heights and radii as parts of 310 metres; the concrete ends at 200.
+    let shape: [(f32, f32); 26] = [
+        (0.0, 0.036), (0.02, 0.034), (0.13, 0.031), (0.145, 0.025), (0.50, 0.0185),
+        (0.512, 0.030), (0.527, 0.034), (0.529, 0.040), (0.543, 0.044), (0.545, 0.049), (0.560, 0.053), (0.562, 0.057),
+        (0.580, 0.057), (0.584, 0.042), (0.596, 0.030), (0.612, 0.028), (0.614, 0.033), (0.622, 0.033), (0.624, 0.024),
+        (0.645, 0.022), (0.647, 0.0105), (0.74, 0.0095), (0.742, 0.0065), (0.835, 0.0060), (0.837, 0.0042), (1.0, 0.0022),
+    ]
+    let profile: Vec<(f32, f32)> = []
+    for (y, r) in shape { profile.push((y * h, r * h)) }
+    c.mesh.lathe(foot, 20, profile, Paint { r: 0.78, g: 0.76, b: 0.70, material: FLOODLIT })
+    for y in [0.74f32, 0.835, 0.90] {
+        let ring: [(f32, f32); 4] = [(y * h, 0.004), (y * h, 0.0125), (y * h + 0.005, 0.0125), (y * h + 0.005, 0.004)]
+        c.mesh.lathe(foot, 12, ring, Paint { r: 0.7, g: 0.7, b: 0.7, material: PLAIN })
+    }
+    c.lamp(foot.add(v3(0.0, h + 0.004, 0.0)), 1.0, 0.10, 0.06, 0.05, true)
+    c.lamp(foot.add(v3(0.0, 0.05, 0.05)), 0.75, 0.85, 1.0, 0.14, false)
+}
+
+/// The Carpet Museum is a half-unrolled carpet: a roll lying on its own free end.
+fn carpet_museum(mut c: City) {
+    let angle: f32 = 0.68
+    let foot = v3(-0.545, SEA + QUAY, 0.245)
+    let long: f32 = 0.36
+    let r: f32 = 0.062
+    let lift: f32 = 0.034
+    let site = Site { foot, angle, size: 1.0 }
+    let rug = Paint { r: 0.74, g: 0.68, b: 0.56, material: CARPET, u: 7.0, v: 7.0 }
+    let axis = site.at(v3(long * 0.5, r + lift, 0.0))
+    // The roll narrows a little towards its far end.
+    let middle = lift + r * 0.99
+    c.mesh.grid(40, 14, axis, rug) { u, v => site.ring(middle, 0.03 + v * (long - 0.03), r * (1.0 - 0.14 * v), u) }
+    c.mesh.grid(40, 1, axis, GILT) { u, v => site.ring(middle, -0.012 + v * 0.045, r * 1.035, u) }
+    let mouth = site.at(v3(4.0, r + lift, 0.0))
+    c.mesh.grid(40, 1, mouth, GILT) { u, v => site.ring(middle, -0.012, r * mix(1.035, 0.84, v), u) }
+    c.mesh.grid(40, 1, site.at(v3(-4.0, r + lift, 0.0)), GILT) { u, v => site.ring(middle, mix(-0.012, 0.02, v), r * 0.84, u) }
+    c.mesh.grid(24, 6, mouth, Paint { r: 0.10, g: 0.16, b: 0.22, material: GLASS, u: 0.0, v: 0.0 }) { u, v =>
+        site.ring(middle, 0.012, r * 0.85 * v, u)
+    }
+    c.mesh.grid(40, 1, site.at(v3(0.0, r + lift, 0.0)), GILT) { u, v => site.ring(middle, long, r * 0.86 * (1.0 - v), u) }
+    // The unrolled end: striped terraces and a band of windows in front of the roll.
+    let glass = Paint { r: 0.16, g: 0.18, b: 0.22, material: WINDOWS }
+    c.mesh.block(site.at(v3(long * 0.47, 0.0, 0.052)), long * 0.98, 0.020, 0.115, angle, 0.012, glass)
+    for k in 0..3u32 {
+        let y = 0.020 + k.to_f32() * 0.0052
+        let w = long * (1.02 - 0.03 * k.to_f32())
+        c.mesh.block(site.at(v3(long * 0.47, y, 0.055)), w, 0.0032, 0.125 - 0.006 * k.to_f32(), angle, 1.0, GILT)
+    }
+    c.mesh.block(site.at(v3(long * 0.55, 0.035, 0.060)), long * 0.72, 0.026, 0.058, angle, 0.013, glass)
+    c.mesh.block(site.at(v3(long * 0.55, 0.061, 0.060)), long * 0.75, 0.0035, 0.064, angle, 1.0, Paint { r: 0.4, g: 0.4, b: 0.42, material: PLAIN })
+    c.lamp(site.at(v3(0.06, 0.03, 0.15)), 1.0, 0.70, 0.34, 0.16, false)
+    c.lamp(site.at(v3(0.27, 0.03, 0.14)), 1.0, 0.70, 0.34, 0.15, false)
+}
+
+/// 29.5 metres tall and 16.5 across, with a solid spur as tall as the tower and a lower wall behind it.
+fn maiden_tower(mut c: City) {
+    let h: f32 = 0.225
+    let r = h * 0.28
+    let foot = on_land(0.155, 0.150)
+    let rows = Paint { u: 16.0, v: 30.0, ..MASONRY }
+    c.mesh.lathe(foot, 36, [
+        (0.0, r * 1.04), (h * 0.94, r * 0.985), (h * 0.94, r * 1.03), (h, r * 1.03), (h, r * 0.90), (h * 0.97, r * 0.88), (h * 0.97, 0.0),
+    ], rows)
+    let way = v3(0.90, 0.0, 0.43)
+    // Narrow windows, one above the other.
+    for (turn, y) in [(-0.35f32, 0.30f32), (-0.35, 0.50), (-0.35, 0.70), (0.30, 0.40), (0.30, 0.62), (0.30, 0.83)] {
+        let (s, k) = std.f32.sin_cos(turn)
+        c.mesh.block(foot.add(v3(s * r * 1.0, h * y, k * r * 1.0)), 0.0032, 0.0110, 0.0040, turn, 1.0, Paint { r: 0.62, g: 0.26, b: 0.07, material: LAMP })
+    }
+    let near = foot.add(way.scale(r * 0.55))
+    c.mesh.pier(near, foot.add(way.scale(r * 1.62)), r * 0.33, h * 1.05, rows)
+    c.mesh.pier(near, foot.add(way.scale(r * 1.70)), r * 0.38, h * 0.60, rows)
+    let bend = foot.add(v3(r * 1.45, 0.0, -r * 0.10))
+    c.mesh.pier(bend, bend.add(v3(r * 0.95, 0.0, -r * 0.30)), r * 0.42, h * 0.42, Paint { v: 12.0, ..rows })
+    c.lamp(foot.add(v3(-0.03, 0.012, r * 1.5)), 1.0, 0.62, 0.26, 0.15, false)
+    c.lamp(foot.add(v3(0.09, 0.012, r * 1.7)), 1.0, 0.62, 0.26, 0.15, false)
+}
+
+/// The walls of the Old City: battlements with round teeth between round towers.
+fn old_city(mut c: City) {
+    let corners: [(f32, f32); 7] = [
+        (0.085, 0.160), (0.005, 0.170), (-0.095, 0.150), (-0.145, 0.055), (-0.115, -0.065), (-0.02, -0.145), (0.12, -0.165),
+    ]
+    let h: f32 = 0.058
+    for i in 1..corners.len() {
+        let a = on_land(corners[i - 1].0, corners[i - 1].1)
+        let b = on_land(corners[i].0, corners[i].1)
+        let way = b.sub(a)
+        let long = std.f32.sqrt(way.x * way.x + way.z * way.z)
+        let angle = -std.f32.atan2(way.z, way.x)
+        let middle = a.add(b).scale(0.5)
+        let low = v3(middle.x, std.f32.min(a.y, b.y) - 0.004, middle.z)
+        c.mesh.block(low, long, h, 0.013, angle, 0.0085, MASONRY)
+        let teeth = std.f32.floor(long / 0.0125)
+        for k in 0..teeth.to_u32() {
+            let p = a.add(way.scale((k.to_f32() + 0.5) / teeth))
+            c.mesh.block(v3(p.x, low.y + h, p.z), 0.0075, 0.010, 0.006, angle, 0.01, MASONRY)
+        }
+        if i < corners.len() - 1 { turret(mut c, b, h * 1.32) }
+        c.lamp(middle.add(v3(way.z, 0.0, -way.x).unit().scale(-0.03)).add(v3(0.0, 0.012, 0.0)), 1.0, 0.60, 0.25, 0.10, false)
+    }
+    // Two gates side by side, the Gosha Gala.
+    let gate = on_land(0.045, 0.165)
+    for x in [-0.018f32, 0.018] {
+        c.mesh.block(gate.add(v3(x, 0.0, 0.004)), 0.020, 0.034, 0.014, -0.15, 0.0085, MASONRY)
+        c.mesh.block(gate.add(v3(x, 0.0, 0.005)), 0.0125, 0.020, 0.0145, -0.15, 0.5, Paint { r: 0.70, g: 0.30, b: 0.08, material: LAMP })
+        c.mesh.block(gate.add(v3(x, 0.020, 0.005)), 0.0080, 0.005, 0.0145, -0.15, 0.5, Paint { r: 0.70, g: 0.30, b: 0.08, material: LAMP })
+    }
+    // Low houses, close together, with flat roofs.
+    for i in 0..64u32 {
+        let x = mix(-0.125, 0.31, hash(i * 7 + 1))
+        let z = mix(-0.15, 0.115, hash(i * 7 + 2))
+        let far = (x - 0.175) * (x - 0.175) + (z - 0.150) * (z - 0.150)
+        if far > 0.012 && x + 0.145 > (z - 0.045) * (z - 0.045) * 4.0 {
+            let tone = 0.82 + 0.3 * hash(i * 7 + 3)
+            let house = Paint { r: SAND.r * tone, g: SAND.g * tone, b: SAND.b * tone, material: HOUSE }
+            let size = 0.030 + 0.022 * hash(i * 7 + 4)
+            c.house(i + 7000, on_land(x, z).sub(v3(0.0, 0.004, 0.0)), size, 0.034 + 0.034 * hash(i * 7 + 5), size * 0.9, 0.5 * hash(i * 7 + 6), house)
+        }
+    }
+    // Lamps in the lanes, and steps that lead up to the gate.
+    for i in 0..22u32 {
+        let x = mix(-0.115, 0.13, hash(i * 5 + 3300))
+        let z = mix(-0.13, 0.135, hash(i * 5 + 3301))
+        let p = on_land(x, z)
+        c.mesh.bar(p, p.add(v3(0.0, 0.0165, 0.0)), 0.0005, GILT)
+        c.lamp(p.add(v3(0.0, 0.0175, 0.0)), 1.0, 0.70, 0.34, 0.040, i % 2 == 0)
+    }
+    for k in 0..4u32 { c.mesh.block(on_land(0.045, 0.182 - 0.0032 * k.to_f32()), 0.052 - 0.003 * k.to_f32(), 0.0012 * (k + 1).to_f32(), 0.0036, -0.15, 1.0, SAND) }
+    // The palace of the Shirvanshahs: a dome and a minaret.
+    let court = on_land(-0.01, -0.03)
+    c.mesh.block(court, 0.07, 0.070, 0.06, 0.1, 0.02, SAND)
+    c.mesh.lathe(court.add(v3(0.0, 0.070, 0.0)), 20, [
+        (0.0, 0.022), (0.014, 0.022), (0.026, 0.0195), (0.036, 0.013), (0.043, 0.005), (0.050, 0.0),
+    ], SAND)
+    c.mesh.lathe(court.add(v3(0.062, 0.0, 0.01)), 12, [
+        (0.0, 0.0095), (0.125, 0.0075), (0.128, 0.0125), (0.135, 0.0125), (0.137, 0.0065), (0.150, 0.0060), (0.160, 0.0),
+    ], SAND)
+}
+
+/// A house with what makes a roof of Baku: a ledge, a stair head, water tanks, aerials and sometimes a dome.
+fn City.house(mut c: City, n: u32, foot: V3, w: f32, h: f32, d: f32, angle: f32, paint: Paint) {
+    let site = Site { foot, angle, size: 1.0 }
+    let trim = Paint { r: paint.r * 1.12, g: paint.g * 1.12, b: paint.b * 1.12, material: PLAIN }
+    c.mesh.block(foot, w, h, d, angle, 0.0125, paint)
+    c.mesh.block(site.at(v3(0.0, h - 0.0035, 0.0)), w + 0.0045, 0.0035, d + 0.0045, angle, 1.0, trim)
+    // A low wall around the roof.
+    for (x, z, a, b) in [(0.0f32, d * 0.5, w, 0.0022f32), (0.0, -d * 0.5, w, 0.0022), (w * 0.5, 0.0, 0.0022, d), (-w * 0.5, 0.0, 0.0022, d)] {
+        c.mesh.block(site.at(v3(x, h, z)), a, 0.0042, b, angle, 1.0, trim)
+    }
+    let kind = hash(n * 11 + 1)
+    if kind < 0.22 && paint.material == HOUSE {
+        // A corner dome of the days of the oil barons.
+        let r = w * 0.24
+        c.mesh.lathe(site.at(v3(-w * 0.28, h, d * 0.26)), 14, [
+            (0.0, r), (r * 0.9, r), (r * 0.95, r * 1.15), (r * 1.1, r * 1.12), (r * 1.7, r * 0.86), (r * 2.2, r * 0.45), (r * 2.5, r * 0.10), (r * 3.3, 0.0),
+        ], Paint { r: 0.30, g: 0.34, b: 0.36, material: PLAIN })
+    } else {
+        c.mesh.block(site.at(v3(w * (0.25 - 0.5 * hash(n * 11 + 2)), h, -d * 0.15)), w * 0.26, 0.0095, d * 0.30, angle, 1.0, trim)
+    }
+    if kind > 0.35 {
+        let at = site.at(v3(w * (0.36 - 0.6 * hash(n * 11 + 3)), h, d * 0.22))
+        c.mesh.lathe(at, 8, [(0.0, 0.0030), (0.0075, 0.0030), (0.0085, 0.0)], Paint { r: 0.34, g: 0.36, b: 0.40, material: PLAIN })
+    }
+    if kind > 0.6 {
+        let at = site.at(v3(w * 0.3, h, -d * 0.3))
+        c.mesh.bar(at, at.add(v3(0.0, 0.020, 0.0)), 0.0005, trim)
+        for y in [0.013f32, 0.017] { c.mesh.bar(at.add(v3(-0.004, y, 0.0)), at.add(v3(0.004, y, 0.0)), 0.0004, trim) }
+    }
+    // Balconies on the side of the sea.
+    let floors = (h / 0.0125).to_u32()
+    if h < 0.10 {
+        for f in 1..std.num.max(floors, 1) {
+            let what = hash(n * 11 + f + 20)
+            let wood = Paint { r: 0.24, g: 0.12, b: 0.06, material: PLAIN }
+            let x = w * (0.25 - 0.5 * hash(n * 13 + f))
+            let y = f.to_f32() * 0.0125
+            if what > 0.62 {
+                // A closed balcony of wood and small panes, on two beams, with a roof of its own.
+                let wide = std.f32.min(w * 0.52, 0.021)
+                c.mesh.block(site.at(v3(x * 0.6, y, d * 0.5 + 0.0030)), wide, 0.0110, 0.0068, angle, 0.0036, Paint { r: 0.30, g: 0.15, b: 0.07, material: WINDOWS })
+                c.mesh.block(site.at(v3(x * 0.6, y - 0.0010, d * 0.5 + 0.0032)), wide + 0.0016, 0.0011, 0.0080, angle, 1.0, wood)
+                c.mesh.block(site.at(v3(x * 0.6, y + 0.0110, d * 0.5 + 0.0034)), wide + 0.0022, 0.0009, 0.0090, angle, 1.0, wood)
+                for side in [-0.36f32, 0.36] { c.mesh.bar(site.at(v3(x * 0.6 + wide * side, y - 0.0040, d * 0.5)), site.at(v3(x * 0.6 + wide * side, y - 0.0008, d * 0.5 + 0.0055)), 0.0005, wood) }
+            } else if what > 0.30 {
+                // An open one with a thin railing.
+                c.mesh.block(site.at(v3(x, y, d * 0.5 + 0.0026)), 0.0125, 0.0008, 0.0056, angle, 1.0, trim)
+                for k in 0..6u32 {
+                    let at = x + (k.to_f32() / 5.0 - 0.5) * 0.0118
+                    c.mesh.bar(site.at(v3(at, y, d * 0.5 + 0.0051)), site.at(v3(at, y + 0.0038, d * 0.5 + 0.0051)), 0.00022, wood)
+                }
+                c.mesh.bar(site.at(v3(x - 0.0060, y + 0.0038, d * 0.5 + 0.0051)), site.at(v3(x + 0.0060, y + 0.0038, d * 0.5 + 0.0051)), 0.0004, wood)
+            }
+        }
+    }
+}
+
+/// A tall house of today: glass, a step near the top, a mast with a red light.
+fn City.tower(mut c: City, n: u32, foot: V3, w: f32, h: f32, angle: f32, paint: Paint) {
+    let trim = Paint { r: 0.42, g: 0.42, b: 0.46, material: PLAIN }
+    c.mesh.block(foot, w, h * 0.80, w, angle, 0.0105, paint)
+    c.mesh.block(foot.add(v3(0.0, h * 0.80, 0.0)), w * 1.06, 0.003, w * 1.06, angle, 1.0, trim)
+    c.mesh.block(foot.add(v3(0.0, h * 0.80, 0.0)), w * 0.74, h * 0.20, w * 0.74, angle, 0.0105, paint)
+    c.mesh.block(foot.add(v3(0.0, h, 0.0)), w * 0.80, 0.003, w * 0.80, angle, 1.0, trim)
+    c.mesh.block(foot.add(v3(0.0, h, 0.0)), w * 0.30, 0.010, w * 0.30, angle, 1.0, trim)
+    for k in 0..4u32 {
+        let (s, q) = std.f32.sin_cos((k.to_f32() + 0.5) * std.f32.HALF_PI + angle)
+        let at = v3(q * w * 0.717, 0.0, s * w * 0.717)
+        c.mesh.bar(foot.add(at), foot.add(v3(0.0, h * 0.80, 0.0)).add(at), 0.0012, trim)
+    }
+    if hash(n * 17) > 0.4 {
+        c.mesh.bar(foot.add(v3(0.0, h, 0.0)), foot.add(v3(0.0, h + 0.040, 0.0)), 0.0007, trim)
+        c.lamp(foot.add(v3(0.0, h + 0.041, 0.0)), 1.0, 0.10, 0.06, 0.02, true)
+    }
+}
+
+fn turret(mut c: City, foot: V3, h: f32) {
+    c.mesh.lathe(foot.sub(v3(0.0, 0.004, 0.0)), 18, [
+        (0.0, 0.021), (h * 0.74, 0.0195), (h * 0.80, 0.0235), (h, 0.0235), (h, 0.0185), (h * 0.94, 0.0185), (h * 0.94, 0.0),
+    ], Paint { u: 6.0, v: 9.0, ..MASONRY })
+    for i in 0..9u32 {
+        let a = i.to_f32() / 9.0 * std.f32.TAU
+        let (s, k) = std.f32.sin_cos(a)
+        c.mesh.block(foot.add(v3(k * 0.0208, h - 0.005, s * 0.0208)), 0.0075, 0.010, 0.0055, std.f32.HALF_PI - a, 0.01, MASONRY)
+    }
+}
+
+/// The front of the Heydar Aliyev Center, measured from a photograph and one unit wide.
+/// Each row holds the outer edge of the white sheet (x, y), its inner edge (x, y) and how far that edge comes forward.
+const SHEET: [[f32; 5]; 19] = [
+    [0.000, 0.000, 0.063, 0.000, 0.01], [-0.003, 0.058, 0.063, 0.050, 0.01], [0.012, 0.125, 0.068, 0.090, 0.01],
+    [0.053, 0.170, 0.085, 0.125, 0.01], [0.120, 0.186, 0.118, 0.143, 0.02], [0.220, 0.180, 0.190, 0.070, 0.07],
+    [0.337, 0.175, 0.290, 0.000, 0.12], [0.437, 0.183, 0.420, 0.000, 0.14], [0.537, 0.225, 0.545, 0.004, 0.12],
+    [0.637, 0.308, 0.625, 0.100, 0.07], [0.720, 0.375, 0.715, 0.240, 0.03], [0.803, 0.425, 0.800, 0.355, 0.01],
+    [0.878, 0.442, 0.875, 0.402, 0.01], [0.937, 0.417, 0.918, 0.378, 0.01], [0.973, 0.325, 0.945, 0.290, 0.01],
+    [0.992, 0.208, 0.957, 0.190, 0.01], [0.997, 0.090, 0.958, 0.090, 0.01], [0.987, 0.020, 0.945, 0.040, 0.01],
+    [0.953, 0.000, 0.900, 0.030, 0.01],
+]
+
+/// A smooth curve through one column of the sheet.
+fn sheet(column: u64, u: f32) -> f32 {
+    let last: u64 = SHEET.len() - 1
+    let s = std.f32.clamp(u, 0.0, 1.0) * last.to_f32()
+    let i = std.num.min(s.to_u64(), last - 1)
+    let t = s - i.to_f32()
+    let a = SHEET[if i == 0 { 0 } else { i - 1 }][column]
+    let b = SHEET[i][column]
+    let c = SHEET[i + 1][column]
+    let d = SHEET[std.num.min(i + 2, last)][column]
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+fn heydar_aliyev_center(mut c: City) {
+    let w: f32 = 0.455
+    let angle: f32 = -0.12
+    let foot = v3(0.335, land(0.55, 0.0) - 0.001, 0.09)
+    let site = Site { foot, angle, size: w }
+    // A low hill of lawns under the building.
+    c.mesh.grid(32, 6, site.at(v3(0.5, -4.0, 0.0)), Paint { r: 0.34, g: 0.33, b: 0.32, material: PLAIN }) { u, v =>
+        let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
+        let q = 0.55 + 0.45 * v
+        site.at(v3(0.50 + 0.53 * k * q, 0.045 * (1.0 - v), 0.05 + 0.42 * s * q))
+    }
+    let base: f32 = 0.040
+    let under = site.at(v3(0.5, -0.4, -0.25))
+    // From the inner edge over the crest and down behind.
+    c.mesh.grid(90, 40, under, Paint { u: 30.0, v: 12.0, ..WHITE }) { u, v =>
+        let front = std.f32.clamp(v / 0.35, 0.0, 1.0)
+        let back = std.f32.clamp((v - 0.35) / 0.65, 0.0, 1.0)
+        let round = std.f32.sin(front * std.f32.HALF_PI)
+        let x = mix(sheet(2, u), sheet(0, u), round)
+        let y = mix(sheet(3, u), sheet(1, u), round)
+        let z = sheet(4, u) * std.f32.cos(front * std.f32.HALF_PI)
+        let fall = std.f32.max(0.0, std.f32.cos(back * std.f32.HALF_PI))
+        site.at(v3(mix(x, 0.5, 0.25 * back * back), base + y * std.f32.pow(fall, 0.8), z - 0.42 * back))
+    }
+    // The second peak behind and the long low wing to the right.
+    c.mesh.grid(48, 24, under, Paint { u: 24.0, v: 10.0, ..WHITE }) { u, v =>
+        let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
+        let x = 0.56 + 0.50 * k * v
+        let z = -0.40 + 0.34 * s * v
+        let cone = 0.285 * std.f32.exp(-std.f32.pow(((x - 0.29) * (x - 0.29) + (z + 0.42) * (z + 0.42)) / 0.026, 0.95))
+        let wing = 0.14 * std.f32.sqrt(std.f32.max(0.0, 1.0 - v * v))
+        site.at(v3(x, base + std.f32.max(cone * (1.0 - v * v), 0.0) + wing, z))
+    }
+    // Lit glass under both waves.
+    let pane = Paint { r: 0.14, g: 0.17, b: 0.20, material: GLASS, u: 22.0, v: 11.0 }
+    c.mesh.grid(60, 1, site.at(v3(0.5, 0.2, -4.0)), pane) { u, v =>
+        let k = mix(0.12, 0.90, u)
+        site.at(v3(sheet(0, k), base + sheet(1, k) * 0.97 * v, -0.012))
+    }
+    c.lamp(site.at(v3(0.18, 0.08, 0.32)), 0.90, 0.92, 1.0, 0.15, false)
+    c.lamp(site.at(v3(0.75, 0.08, 0.34)), 1.0, 0.86, 0.66, 0.17, false)
+}
+
+/// Whether an ordinary house may stand here: on dry land, inside the glass and away from the landmarks.
+fn vacant(x: f32, z: f32) -> bool {
+    let taken: [(f32, f32, f32); 9] = [
+        (-0.375, -0.29, 0.17), (-0.125, -0.52, 0.15), (0.10, -0.29, 0.15), (-0.14, -0.33, 0.13), (-0.665, -0.16, 0.05),
+        (0.03, 0.0, 0.215), (0.175, 0.12, 0.17), (0.58, 0.02, 0.30), (-0.40, 0.22, 0.15),
+    ]
+    for (cx, cz, r) in taken {
+        if (x - cx) * (x - cx) + (z - cz) * (z - cz) < r * r { return false }
+    }
+    // The museum is long, so it takes a strip and not a circle.
+    if x < -0.17 && x > -0.66 && z > -0.03 { return false }
+    if x > 0.28 && z > -0.02 { return false }
+    x * x + z * z < 0.70 && z < shore(x) - 0.122
+}
+
+/// Ordinary Baku: limestone blocks near the sea, taller houses further away.
+fn quarters(mut c: City) {
+    let step: f32 = 0.052
+    for j in 0..34u32 {
+        for i in 0..34u32 {
+            let n = j * 34 + i
+            let x = (i.to_f32() - 16.5) * step + (hash(n * 5) - 0.5) * 0.014
+            let z = (j.to_f32() - 16.5) * step + (hash(n * 5 + 1) - 0.5) * 0.014
+            if vacant(x, z) {
+                let tone = 0.75 + 0.45 * hash(n * 5 + 2)
+                let paint = Paint { r: SAND.r * tone, g: SAND.g * tone * 0.98, b: SAND.b * tone * 1.05, material: WINDOWS }
+                let tall = hash(n * 5 + 3)
+                let h = 0.040 + 0.045 * tall + (if tall > 0.86 && z < -0.1 { 0.075 } else { 0.0 })
+                let w = 0.028 + 0.013 * hash(n * 5 + 4)
+                let foot = on_land(x, z).sub(v3(0.0, 0.006, 0.0))
+                if tall > 0.86 && z < -0.1 {
+                    c.tower(n, foot, w, h, 0.12 * x + 0.3 * hash(n * 5 + 4), Paint { r: 0.30, g: 0.32, b: 0.38, ..paint })
+                } else {
+                    c.house(n, foot, w, h, 0.034, 0.12 * x, Paint { material: HOUSE, ..paint })
+                }
+                if n % 3 == 0 { c.lamp(on_land(x + 0.026, z + 0.026).add(v3(0.0, 0.01, 0.0)), 1.0, 0.62, 0.27, 0.085, false) }
+            }
+        }
+    }
+    // Trees of the seaside park.
+    for i in 0..70u32 {
+        let x = mix(-0.69, 0.69, hash(i * 3 + 9000))
+        let z = shore(x) - mix(0.034, 0.066, hash(i * 3 + 9001))
+        let busy = (x > -0.60 && x < -0.17) || (x > 0.05 && x < 0.32)
+        if !busy && x * x + z * z < 0.74 {
+            let s = 0.008 + 0.005 * hash(i * 3 + 9002)
+            let leaf = Paint { r: 0.07, g: 0.13, b: 0.06, material: PLAIN }
+            if i % 3 == 0 { palm(mut c, on_land(x, z), s * 3.4) } else {
+                c.mesh.lathe(on_land(x, z), 9, [(0.0, s * 0.2), (s * 0.6, s * 0.2), (s * 0.7, s * 0.8), (s * 1.0, s), (s * 1.3, s * 0.78), (s * 1.5, s * 0.86), (s * 2.0, s * 0.5), (s * 2.4, 0.0)], leaf)
+            }
+        }
+    }
+}
+
+fn palm(mut c: City, foot: V3, h: f32) {
+    let top = foot.add(v3(0.0, h, 0.0))
+    c.mesh.bar(foot, top, 0.0009, Paint { r: 0.22, g: 0.15, b: 0.09, material: PLAIN })
+    for k in 0..8u32 {
+        let (s, q) = std.f32.sin_cos(k.to_f32() * std.f32.TAU / 8.0 + foot.x * 40.0)
+        let bend = top.add(v3(q * h * 0.20, h * 0.09, s * h * 0.20))
+        let leaf = Paint { r: 0.08, g: 0.16, b: 0.06, material: PLAIN }
+        c.mesh.bar(top, bend, 0.0010, leaf)
+        c.mesh.bar(bend, top.add(v3(q * h * 0.38, -h * 0.07, s * h * 0.38)), 0.0008, leaf)
+    }
+}
+
+/// The New Year tree on the promenade: tiers of drooping boughs with balls, small lights and an eight-pointed star.
+fn new_year_tree(mut c: City) {
+    let foot = on_land(-0.045, 0.190)
+    let h: f32 = 0.125
+    let bark = Paint { r: 0.16, g: 0.09, b: 0.05, material: PLAIN }
+    c.mesh.lathe(foot, 8, [(0.0, 0.0050), (0.016, 0.0038), (h, 0.0006)], bark)
+    let n: u32 = 500
+    for k in 0..11u32 {
+        let t = k.to_f32() / 11.0
+        let reach = 0.036 * std.f32.pow(1.0 - t, 0.85) + 0.003
+        let boughs = 23 - k
+        for i in 0..boughs {
+            n += 7
+            let a = (i.to_f32() + 0.5 * (k % 2).to_f32() + 0.5 * hash(n)) / boughs.to_f32() * std.f32.TAU
+            let (s, q) = std.f32.sin_cos(a)
+            let far = reach * (0.84 + 0.26 * hash(n + 1))
+            let y = 0.028 + (h - 0.024) * (t + 0.022 * hash(n + 2))
+            let half = far * 0.25 + 0.002
+            let droop = far * (0.42 + 0.25 * hash(n + 3))
+            let root = foot.add(v3(0.0, y + far * 0.20, 0.0))
+            let green = 0.75 + 0.5 * hash(n + 4)
+            // A bough is a pointed leaf that hangs at its sides.
+            c.mesh.grid(5, 4, root.add(v3(0.0, -0.2, 0.0)), Paint { r: 0.030 * green, g: 0.105 * green, b: 0.050 * green, material: FIR, u: 1.0, v: 2.0 }) { u, v =>
+                let side = v * 2.0 - 1.0
+                let wide = half * std.f32.sin((0.12 + 0.88 * u) * std.f32.PI) * side
+                root.add(v3(q * far * u - s * wide, -droop * u * u - std.f32.abs(side) * half * 0.55 * u, s * far * u + q * wide))
+            }
+            let tip = root.add(v3(q * far * 0.93, -droop - 0.0024, s * far * 0.93))
+            if hash(n + 5) < 0.42 {
+                let ruby = hash(n + 6) < 0.5
+                ball(mut c.mesh, tip, 0.0021, if ruby { Paint { r: 0.62, g: 0.03, b: 0.05, material: GOLD } } else { GILT })
+            }
+            // Lights sit along the bough, each with its own rhythm.
+            for part in [0.45f32, 0.80] {
+                let at = root.add(v3(q * far * part, -droop * part * part + 0.0012, s * far * part))
+                c.mesh.block(at, 0.0013, 0.0013, 0.0013, a, 1.0, Paint { r: 1.0, g: 0.66, b: 0.26, material: LAMP, u: hash(n + 8) + 0.05, v: 0.0 })
+            }
+        }
+    }
+    let top = foot.add(v3(0.0, h + 0.012, 0.0))
+    for i in 0..8u32 {
+        let (s, q) = std.f32.sin_cos(i.to_f32() / 8.0 * std.f32.TAU)
+        for side in [-1.0f32, 1.0] {
+            let (s1, q1) = std.f32.sin_cos((i.to_f32() + side * 0.5) / 8.0 * std.f32.TAU)
+            for front in [-1.0f32, 1.0] {
+                let middle = top.add(v3(0.0, 0.0, front * 0.0022))
+                let inner = top.add(v3(q1 * 0.0062, s1 * 0.0062, 0.0))
+                let end = top.add(v3(q * 0.0110, s * 0.0110, 0.0))
+                c.mesh.quad(middle, inner, end, end, v3(0.0, 0.0, front), Paint { r: 1.0, g: 0.70 + 0.12 * side, b: 0.28, material: LAMP })
+            }
+        }
+    }
+    c.lamp(top, 1.0, 0.75, 0.35, 0.03, false)
+    for (x, z) in [(0.0f32, 0.035f32), (0.03, 0.0), (-0.03, 0.0)] { c.lamp(foot.add(v3(x, 0.01, z)), 1.0, 0.66, 0.32, 0.055, false) }
+}
+
+/// The Baku Eye, the great wheel at the western end of the promenade.
+fn great_wheel(mut c: City) {
+    let r: f32 = 0.070
+    let foot = v3(-0.618, SEA + QUAY, 0.375)
+    let site = Site { foot, angle: 0.35, size: 1.0 }
+    let steel = Paint { r: 0.62, g: 0.62, b: 0.66, material: PLAIN }
+    let light = Paint { r: 0.8, g: 0.8, b: 0.8, material: WHEEL }
+    let hub = r + 0.020
+    for z in [-0.006f32, 0.006] {
+        for part in [1.0f32, 0.86] {
+            c.mesh.grid(64, 6, site.at(v3(0.0, hub, z)), Paint { u: 1.0, ..light }) { u, v =>
+                let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
+                let (up, out) = std.f32.sin_cos(v * std.f32.TAU)
+                let q = r * part + out * 0.0011
+                site.at(v3(k * q, hub + s * q, z + up * 0.0011))
+            }
+        }
+        for x in [-0.034f32, 0.034] { c.mesh.bar(site.at(v3(x, 0.0, z * 2.6)), site.at(v3(0.0, hub, z)), 0.0016, steel) }
+    }
+    c.lamp(foot.add(v3(0.0, 0.01, 0.03)), 1.0, 0.45, 0.30, 0.10, false)
+}
+
+/// Two landing stages.
+fn harbour(mut c: City) {
+    let wood = Paint { r: 0.30, g: 0.20, b: 0.12, material: PLAIN }
+    for (x, long) in [(-0.27f32, 0.11f32), (0.33, 0.12)] {
+        let z = shore(x)
+        c.mesh.block(v3(x, SEA + 0.006, z + long * 0.5), 0.013, 0.004, long, 0.0, 1.0, wood)
+        for k in 0..6u32 {
+            let q = z + long * (k.to_f32() + 0.5) / 6.0
+            for side in [-0.0055f32, 0.0055] { c.mesh.bar(v3(x + side, SEA - 0.01, q), v3(x + side, SEA + 0.018, q), 0.0009, wood) }
+        }
+        for k in 0..3u32 { c.lamp(v3(x, SEA + 0.024, z + long * (k.to_f32() + 1.0) / 3.0 - 0.004), 1.0, 0.72, 0.38, 0.04, true) }
+    }
+}
+
+pub fn build_city() -> City {
+    let c = City { mesh: Mesh.new(), lamps: [] }
+    ground(mut c)
+    tv_tower(mut c)
+    flame_towers(mut c)
+    carpet_museum(mut c)
+    maiden_tower(mut c)
+    old_city(mut c)
+    heydar_aliyev_center(mut c)
+    quarters(mut c)
+    new_year_tree(mut c)
+    great_wheel(mut c)
+    harbour(mut c)
+    c
+}
+
+test "the whole city fits under the glass" {
+    let c = build_city()
+    assert c.mesh.faces.len() > 100000
+    for i in 0..c.mesh.count() {
+        let p = c.mesh.at(i)
+        assert p.dot(p) < 0.985
+    }
+}
+
+test "a Flame Tower is widest low down and ends in a tip" {
+    let (l0, r0) = flame_edges(0.3)
+    let (l1, r1) = flame_edges(0.8)
+    let (l2, r2) = flame_edges(1.0)
+    assert r0 - l0 > r1 - l1
+    assert r1 - l1 > r2 - l2
+    assert r2 - l2 < 0.01
+}

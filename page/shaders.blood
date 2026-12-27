@@ -1,0 +1,617 @@
+namespace page
+
+// Pictures are kept as square roots of light, so eight bits are enough in the dark. The fourth channel holds glow.
+
+const HEAD: str = """
+#version 300 es
+precision highp float;
+#define SEA -0.45
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * .1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// The liquid is clear, only far things grow a little colder and dimmer in it.
+vec3 liquid(vec3 c, vec3 p, vec3 eye) {
+  float d = clamp(1. - dot(p, normalize(eye)), 0., 2.);
+  return c * exp(-d * vec3(.20, .15, .10)) + vec3(.0030, .0062, .0135) * (1. - exp(-d * .9));
+}
+
+"""
+
+pub fn city_vertex() -> str {
+    """
+#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPlace;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aPaint;
+layout(location=3) in vec3 aKind;
+layout(location=4) in float aSky;
+uniform mat4 uCamera;
+uniform float uMirror, uTime;
+uniform sampler2D uSea;
+uniform vec2 uBoats[7];
+uniform vec3 uCruise;
+out vec3 vPlace, vNormal, vPaint, vKind;
+out float vSky;
+float level(vec2 p) {
+  vec2 at = (p * .5 + .5) * 128. - .5, f = fract(at);
+  ivec2 i = ivec2(at);
+  return .45 + mix(mix(texelFetch(uSea, i, 0).r, texelFetch(uSea, i + ivec2(1, 0), 0).r, f.x),
+    mix(texelFetch(uSea, i + ivec2(0, 1), 0).r, texelFetch(uSea, i + 1, 0).r, f.x), f.y);
+}
+vec3 about(vec3 p, float a) { float c = cos(a), s = sin(a); return vec3(c * p.x + s * p.z, p.y, c * p.z - s * p.x); }
+void main() {
+  vPaint = aPaint; vKind = aKind; vSky = aSky;
+  vec3 p = aPlace, n = aNormal;
+  int kind = int(aKind.x + .5);
+  float shore = .22 + .55 * p.x * p.x;
+  if (kind == 14 || kind == 15) {
+    // The great wheel turns, and its cabins stay upright.
+    vec3 hub = vec3(-.618, -.336, .375);
+    float a = uTime * .06;
+    if (kind == 14) {
+      vec3 q = about(p - hub, -.35);
+      q.xy = mat2(cos(a), sin(a), -sin(a), cos(a)) * q.xy;
+      p = hub + about(q, .35);
+      n = about(n, -.35); n.xy = mat2(cos(a), sin(a), -sin(a), cos(a)) * n.xy; n = about(n, .35);
+    } else p += about(vec3(cos(aKind.y + a) - cos(aKind.y), sin(aKind.y + a) - sin(aKind.y), 0.) * .0742, .35);
+  } else if (kind == 16) {
+    // People walk along the water, turn at the end and come back.
+    float x = aKind.y + aKind.z * uTime + 3.1, there = abs(mod(x, 2.52) - 1.26) - .63, line = shore - p.z;
+    p.x += there - aKind.y;
+    p.z = .22 + .55 * there * there - .009 - (line - .009 - .55 * (aPlace.x * aPlace.x - aKind.y * aKind.y));
+    p.y += .0005 * abs(sin(uTime * 5. + aKind.y * 90.));
+  } else if (kind == 17) {
+    // Cloth in the wind: the farther from the pole, the more it moves.
+    float far = aKind.y;
+    p.z += .010 * far * sin(far * 7. - uTime * 3.4) + .004 * far * sin(far * 13. - uTime * 5.1 + aKind.z * 2.);
+    p.y -= .004 * far * far;
+    n = normalize(vec3(-.55 * cos(far * 7. - uTime * 3.4), 0., 1.));
+  } else if (kind == 18) {
+    float a = uTime * (.10 + .03 * fract(aKind.y * 1.7)) + aKind.y * 2.4, r = .22 + .16 * fract(aKind.y * 3.3);
+    p.y += abs(aPlace.x) * .55 * sin(uTime * 4.4 + aKind.y * 9.) * step(-.2, sin(uTime * .7 + aKind.y * 5.));
+    p = about(p, -a) + vec3(cos(a) * r + .05, .04 + .10 * fract(aKind.y * 5.1) + .015 * sin(uTime * .5 + aKind.y), sin(a) * r * .8 + .15);
+  } else if (p.z > shore + .06 && p.y < -.32 && min(abs(p.x + .27), abs(p.x - .33)) > .012) {
+    // Boats ride on the waves, each in its own time.
+    int near = 0;
+    for (int i = 1; i < 7; i++) if (distance(p.xz, uBoats[i]) < distance(p.xz, uBoats[near])) near = i;
+    float k = float(near) * 1.7;
+    vec3 foot = vec3(uBoats[near], -.45).xzy, q = p - foot;
+    if (near == 5) { q = about(q, .2 + uCruise.y); n = about(n, .2 + uCruise.y); foot.xz = uCruise.xz; }
+    float roll = .045 * sin(uTime * (.9 + .13 * k) + k) + .02 * sin(uTime * 2.1 + k * 3.), pitch = .03 * sin(uTime * (.7 + .1 * k) + k * 2.);
+    vec2 e = vec2(.016, 0.);
+    float high = level(foot.xz);
+    roll -= (level(foot.xz + e.xy) - level(foot.xz - e.xy)) * 14.;
+    pitch += (level(foot.xz + e.yx) - level(foot.xz - e.yx)) * 14.;
+    q.xy = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * q.xy;
+    q.yz = mat2(cos(pitch), sin(pitch), -sin(pitch), cos(pitch)) * q.yz;
+    p = foot + q;
+    p.y += high;
+  }
+  vPlace = p; vNormal = n;
+  if (uMirror > .5) p.y = -.9 - p.y;
+  gl_Position = uCamera * vec4(p, 1);
+}
+
+"""
+}
+
+pub fn city_fragment() -> str {
+    "$HEAD${"""
+in vec3 vPlace, vNormal, vPaint, vKind;
+in float vSky;
+uniform vec3 uEye;
+uniform float uTime, uMirror, uFlag;
+uniform sampler2D uStreet, uSnow, uFire;
+out vec4 color;
+
+// One light of a wall of windows: where in the window the point is, and whether someone is at home.
+float pane(vec2 uv, vec2 gap) {
+  vec2 w = fwidth(uv), f = fract(uv);
+  vec2 a = smoothstep(gap - w, gap + w, f) * smoothstep(gap - w, gap + w, 1. - f);
+  return mix(a.x * a.y, (1. - 2. * gap.x) * (1. - 2. * gap.y), clamp(max(w.x, w.y) * 1.2 - .3, 0., 1.));
+}
+
+// The colour of the fire by its heat.
+vec3 fire(float heat) {
+  vec3 c = mix(vec3(.006, .004, .010), vec3(.58, .060, .010), smoothstep(.08, .42, heat));
+  c = mix(c, vec3(1.0, .30, .035), smoothstep(.36, .68, heat));
+  return mix(c, vec3(1.15, .74, .30), smoothstep(.66, 1.05, heat));
+}
+// A star with eight points, 0 at its edge, negative inside; `r` is the length of its points.
+float star(vec2 p, float r) {
+  p = abs(p); if (p.y > p.x) p = p.yx;
+  float a = .3927, k = atan(p.y, p.x);
+  k = min(k, .7854 - k);
+  p = length(p) * vec2(cos(k), sin(k));
+  vec2 e = vec2(r, 0.), i = r * .46 * vec2(cos(a), sin(a)), w = i - e;
+  return dot(p - e, normalize(vec2(-w.y, w.x))) * -1.;
+}
+
+void main() {
+  if (uMirror > .5 && vPlace.y < SEA) discard;
+  vec3 n = normalize(vNormal), p = vPlace, base = vPaint, eye = normalize(uEye - p);
+  int kind = int(vKind.x + .5);
+  vec2 uv = vKind.yz;
+  vec2 map = p.xz * .5 + .5;
+  vec4 street = texture(uStreet, map + n.xz * .006);
+  float up = p.y - SEA;
+  vec3 light = vec3(0), glow = vec3(0);
+  float shine = 0., way = 0.;
+
+  if (kind == 6) {
+    // Courses of stone; every other one stands out, as on the Maiden Tower.
+    float row = uv.y, w = fwidth(row);
+    float line = mix(smoothstep(.02, .16 + w, abs(fract(row) - .5) * 2.), .8, clamp(w, 0., 1.));
+    float joint = abs(fract(uv.x * 2. + floor(row) * .5) - .5) * 2., jw = fwidth(uv.x * 2.) * 2.;
+    line *= mix(smoothstep(.01, .06 + jw, 1. - joint), .95, clamp(jw * 1.5, 0., 1.));
+    base *= .56 + .46 * line;
+    base *= .82 + .36 * hash(floor(vec2(uv.x * 2. + floor(row) * .5, row)));
+    // Weather: dark streaks under the ledges, pale salt low down, chipped edges.
+    base *= .80 + .34 * noise(vec2(uv.x * 5. + p.x * 60., uv.y * .35)) * (.6 + .8 * noise(p.xy * 160.));
+    base = mix(base, base.ggg * vec3(1.05, 1., .92), .35 * noise(vec2(uv.x * 2.3, uv.y * .8)));
+    n = normalize(n + vec3(0., (smoothstep(.0, .5, fract(row)) - .5) * .5 * (1. - clamp(w * 1.5, 0., 1.)), 0.));
+  }
+  if (kind == 4) {
+    // A carpet: medallions in a grid of borders.
+    vec2 q = fract(uv) - .5; vec2 a = abs(q);
+    float star = min(max(a.x, a.y), (a.x + a.y) * .7072);
+    float ring = smoothstep(.36, .33, star) - .75 * smoothstep(.25, .22, star) + .75 * smoothstep(.13, .10, star);
+    float border = smoothstep(.47, .485, max(a.x, a.y));
+    // Closer, each medallion holds a flower, and hooks grow in the corners between them.
+    float close = smoothstep(.12, .03, max(fwidth(uv.x), fwidth(uv.y)));
+    float leaf = length(q) - .070 - .028 * cos(atan(q.y, q.x) * 8.);
+    vec2 k = .5 - a;
+    float hook = abs(max(abs(k.x - k.y) * .9, k.x + k.y - .11) - .035);
+    vec3 wool = mix(vec3(.05, .07, .16), vec3(.42, .05, .04), step(.5, fract((floor(uv.x) + floor(uv.y)) * .5)));
+    base = mix(base, vec3(.46, .20, .06), clamp(ring, 0., 1.));
+    base = mix(base, wool, smoothstep(.02, .0, abs(star - .29) - .035) * close * .85);
+    base = mix(base, wool, smoothstep(.012, .0, leaf) * close * .9);
+    base = mix(base, vec3(.50, .16, .05), smoothstep(.016, .006, hook) * close * .8);
+    base *= 1. - .12 * close * step(.5, fract(uv.y * 24.));
+    base = mix(base, vec3(.36, .28, .20), border * .7);
+    glow += base * vec3(1., .80, .58) * .34 * (.3 + .7 * max(dot(n, normalize(vec3(-.2, .3, .9))), 0.));
+  }
+  if (kind == 10) shine = .8;
+  if (kind == 9) base *= .97 + .05 * hash(floor(uv));
+  if (kind == 7) {
+    // The upper part of the TV tower is painted in red and white.
+    float h = (p.y - SEA) / .9;
+    float band = smoothstep(.004, .002, abs(h - .5905)) + smoothstep(.004, .002, abs(h - .570));
+    glow += vec3(1., .66, .30) * band * .9;
+    if (h > .66) {
+      // The mast is an open lattice of steel.
+      float rib = abs(fract(atan(n.x, n.z) * 1.2732 + h * 260.) - .5) + abs(fract(atan(n.x, n.z) * 1.2732 - h * 260.) - .5);
+      base = mix(vec3(.85), vec3(.72, .05, .03), step(.5, fract(h * 15.))) * mix(1., .45 + .75 * rib, smoothstep(1.2, .3, fwidth(h * 260.)));
+    }
+    // Lit decks around the head and long ribs down the shaft.
+    float deck = smoothstep(.0012, .0004, abs(h - .5365) - .0028) + smoothstep(.0012, .0004, abs(h - .553) - .0022) + smoothstep(.0012, .0004, abs(h - .6175) - .0018);
+    float bay = smoothstep(.08, .16, abs(fract(atan(n.x, n.z) * 7.639) - .5));
+    glow += vec3(1., .74, .40) * deck * mix(bay, .8, smoothstep(.3, 1., fwidth(atan(n.x, n.z) * 7.639))) * 1.1;
+    if (h < .50) base *= .82 + .18 * smoothstep(.05, .20, abs(fract(atan(n.x, n.z) * 1.9099) - .5));
+  }
+  if (kind == 9) {
+    vec2 g = abs(fract(uv) - .5) * 2.; vec2 w = fwidth(uv) * 2.;
+    base *= 1. - .34 * max(smoothstep(1. - w.x * 1.2, 1., g.x), smoothstep(1. - w.y * 1.2, 1., g.y));
+  }
+
+  if (kind == 8) {
+    // The promenade is paved in a pattern, then comes a park, then the avenue along the bay.
+    float s = .22 + .55 * p.x * p.x - p.z;
+    vec2 q = vec2(p.x, s) * 150.;
+    float far = smoothstep(.9, .2, max(fwidth(q.x), fwidth(q.y)));
+    float tile = step(.5, fract((floor(q.x) + floor(q.y)) * .5));
+    base *= 1. + (tile - .5) * .5 * far * step(s, .030);
+    base = mix(base, vec3(.055, .105, .045) * (.7 + .6 * noise(q * 1.7)), smoothstep(.030, .033, s) * smoothstep(.066, .063, s));
+    float road = smoothstep(.069, .071, s) * smoothstep(.103, .101, s);
+    base = mix(base, vec3(.055, .050, .055), road);
+    base += vec3(.35) * road * smoothstep(.0011, .0005, abs(s - .086)) * step(.5, fract(p.x * 60.));
+    way = road;
+    // Cars: white lights come one way, red ones go the other.
+    for (int lane = 0; lane < 2; lane++) {
+      float at = lane == 0 ? .078 : .094, to = lane == 0 ? 1. : -1.;
+      float x = p.x * 11. - to * uTime * (.36 + .10 * float(lane)), id = floor(x);
+      float on = step(.30, hash(vec2(id, float(lane) + 3.)));
+      vec2 c = vec2((fract(x) - .5 - .3 * (hash(vec2(id, 8.)) - .5)) / 11., s - at);
+      float body = smoothstep(.0085, .0070, abs(c.x)) * smoothstep(.0045, .0034, abs(c.y)) * on;
+      base = mix(base, vec3(.30, .26, .28) * (.4 + hash(vec2(id, 5.))), body);
+      way = max(way, body);
+      if (id == 4. * floor(id / 4.) && lane == 0 && hash(vec2(id, 6.)) > .5) base = mix(base, vec3(.50, .012, .020), body);
+      vec2 lamp = vec2(c.x - to * .0085, abs(c.y) - .0024);
+      float beam = exp(-dot(lamp, lamp) * 90000.) + .22 * exp(-dot(vec2(c.x - to * .021, c.y) * vec2(60., 130.), vec2(c.x - to * .021, c.y) * vec2(60., 130.)));
+      vec2 tail = vec2(c.x + to * .0085, lamp.y);
+      glow += on * (vec3(1., .88, .66) * beam * 1.3 + vec3(1., .05, .02) * exp(-dot(tail, tail) * 90000.) * 1.3);
+    }
+  }
+  if (kind == 11 && fwidth(uv.y) < .35 && abs(uv.y - 1.) > .30 + .75 * fract(uv.x * 13. - abs(uv.y - 1.) * 1.6)) discard;
+  if (kind == 11) base *= .45 + 1.1 * noise(vec2(uv.x * 26., uv.y * 34.)) * noise(p.xz * 900.) * 1.6;
+  if (kind == 13) {
+    // The great wheel: light runs around its rim.
+    float run = fract(uv.x * 3. - uTime * .16);
+    glow += mix(vec3(1., .20, .30), vec3(1., .80, .55), smoothstep(.2, .8, run)) * (.30 + .95 * run * run);
+  }
+
+  // Snow lies on what faces the sky and has nothing above it.
+  float high = street.a * 255. / 200.;
+  float open = smoothstep(.016, .004, high - up);
+  float depth = texture(uSnow, map).r;
+  float snow = smoothstep(.30, .62, n.y + (depth - .5) * .55) * open * smoothstep(.18, .42, depth);
+  if (kind == 4 || kind == 10) snow *= smoothstep(.62, .90, n.y);
+  // Deep snow has a thickness: it shows as a white edge at the top of the walls.
+  if (kind == 1 || kind == 6 || kind == 12) {
+    vec2 core = map - n.xz * .007;
+    float edge = texture(uStreet, core).a * 255. / 200. - up;
+    float thick = texture(uSnow, core).r * (.011 + .009 * noise((p.xz + p.y) * 90.));
+    if (up < .026) thick *= .25;
+    snow = max(snow, (1. - abs(n.y)) * smoothstep(thick, thick - .004, edge) * smoothstep(.2, .4, thick * 90.));
+  }
+  if (kind == 2 || kind == 5 || kind == 3 || kind == 13) snow = 0.;
+  if (kind == 11) snow = smoothstep(.45, .80, n.y + .35 * noise(p.xz * 420.)) * (.05 + .50 * noise(p.xz * 160.)) * smoothstep(.2, .7, n.y);
+  if (kind > 13) snow = 0.;
+  snow *= 1. - .85 * way;
+  if (kind == 8) snow *= 1. - .5 * smoothstep(.35, .8, dot(street.rgb, vec3(.33)));
+  base = mix(base, vec3(.80, .92, 1.04) * (.90 + .16 * noise(p.xz * 300.)), snow);
+  float glint = step(.985, hash(floor(p.xz * 900.) + floor(eye.xy * 40.))) * snow;
+
+  // A soft lamp above on the left, the sky of the room, and the streets from below.
+  float key = max(dot(n, normalize(vec3(-.55, .75, .55))), 0.);
+  light += vec3(.120, .155, .235) * key * (.35 + .65 * vSky);
+  light += vec3(.018, .030, .060) * (.7 + .3 * n.y) * vSky;
+  light += vec3(.008, .020, .044) * snow * (.4 + .6 * vSky);
+  light += vec3(.9) * glint * key;
+  float low = exp(-max(up - .035, 0.) * 9.);
+  vec3 lamps = street.rgb * street.rgb;
+  light += lamps * vec3(1., .88, .74) * low * (.95 - .35 * abs(n.y)) * mix(1.30, .62, snow);
+
+  if (kind == 1) {
+    vec2 id = floor(uv) + floor(p.xz * 37.) * 7.;
+    // One after the other people come home and go to sleep.
+    float home = step(.56, hash(id + .5 + floor(uTime * .03 + hash(id + 1.) * 9.)));
+    float w = pane(uv, vec2(.27, .24));
+    vec3 lit = mix(vec3(1., .60, .24), vec3(1., .82, .56), hash(id + 9.));
+    base = mix(base, base * .28, w * (1. - snow));
+    glow += lit * w * home * (.45 + .55 * hash(id + 4.)) * .95;
+  }
+  if (kind == 12) {
+    // A limestone front: arched windows between pilasters, a ledge over each floor, shops below.
+    vec2 id = floor(uv), f = fract(uv) - .5, w = fwidth(uv);
+    float near = smoothstep(.55, .18, max(w.x, w.y));
+    float ground = step(id.y, .5), key = hash(id + floor(p.xz * 37.) * 7.);
+    float wide = mix(.24, .34, ground), top = mix(.10, .16, ground);
+    float hole = max(abs(f.x) - wide, max(-.36 - f.y, f.y > top ? length(vec2(f.x, f.y - top)) - wide : -1.));
+    float hollow = mix(wide * 1.3, smoothstep(w.y, -w.y, hole), near);
+    float frame = smoothstep(.10, .06, abs(hole - .05)) * near;
+    float ledge = smoothstep(.40, .44, f.y);
+    float bars = max(smoothstep(.05, .02, abs(f.x)), smoothstep(.05, .02, abs(f.y - .02))) * near;
+    base *= 1. + .28 * frame + .22 * ledge * near - .20 * smoothstep(.36, .40, f.y) * (1. - smoothstep(.40, .43, f.y)) * near;
+    float home = max(step(.50, fract(key + .37 * floor(uTime * .025 + hash(id + 2.) * 9.))), ground);
+    vec3 lit = mix(vec3(1., .58, .22), vec3(1., .84, .58), hash(id + 9.));
+    base = mix(base, base * .22, hollow * (1. - snow));
+    if (home > .5 && ground < .5 && hash(id + 31.) > .93) {
+      // A small tree of their own behind the glass.
+      float leaf = step(abs(f.x), (.10 - f.y) * .34) * step(-.32, f.y) * near;
+      lit = mix(lit, vec3(.05, .22, .08) + vec3(1., .6, .2) * step(.72, hash(floor(f * 16.) + id)), leaf);
+    }
+    glow += lit * hollow * home * (1. - .7 * bars) * (.45 + .5 * hash(id + 4.) + .3 * ground) * (1. - snow);
+  }
+  if (kind == 3) {
+    vec2 w = fwidth(uv), f = abs(fract(uv) - .5) * 2.;
+    float frame = uv.x + uv.y < .001 ? 0. : max(smoothstep(.86 - w.x, .90 + w.x, f.x), smoothstep(.84 - w.y, .90 + w.y, f.y));
+    float room = .55 + .45 * hash(floor(uv) + 3.);
+    glow += vec3(1., .74, .40) * room * (1. - .8 * frame) * .85;
+    shine = .3;
+  }
+  if (kind == 2) {
+    float h = uv.y;
+    // The fire goes around each tower, turned so that no two look alike.
+    float tower = p.z < -.41 ? 1. : p.x < -.14 ? 0. : 2.;
+    vec3 foot = tower > 1.5 ? vec3(.10, 1., .636) : tower > .5 ? vec3(-.125, 1., .653) : vec3(-.375, 1., .720);
+    vec2 at = vec2(atan(n.x, n.z) * .159155 + tower * .37, .04 + h * .92);
+    // Tongues bend and split on their way up.
+    at.x += (noise(vec2(at.x * 26., at.y * 9. - uTime * 1.3)) - .5) * .050 + (noise(vec2(at.x * 60., at.y * 24. - uTime * 2.4)) - .5) * .020;
+    float heat = textureLod(uFire, at, 0.).r * 1.25;
+    heat += (noise(vec2(at.x * 30., at.y * 34. - uTime * 2.2)) - .5) * .22 * smoothstep(.05, .5, heat);
+    vec3 f = fire(heat);
+    // The flag of Azerbaijan rises through the fire: blue, red and green, a white crescent and a star with eight points.
+    float up_to = uFlag * 1.35 - .10 + .06 * sin(p.x * 40. + uTime * 2.) + .05 * noise(vec2(p.x * 60., uTime * 3.));
+    float flag = smoothstep(up_to, up_to - .10, h);
+    if (flag > 0.) {
+      vec2 q = vec2((p.x - foot.x - (tower > 1.5 ? .028 : -.028)) / foot.z, h);
+      float wave = .012 * sin(q.x * 16. - uTime * 2.6) + .006 * sin(q.x * 31. + uTime * 1.7);
+      float y = h + wave, e = fwidth(y) + .004;
+      vec3 cloth = mix(vec3(.008, .20, .060), mix(vec3(.52, .010, .026), vec3(.008, .17, .46), smoothstep(.545 - e, .545 + e, y)), smoothstep(.275 - e, .275 + e, y));
+      vec2 m = vec2(q.x, y - .41);
+      float moon = max(length(m + vec2(.020, 0.)) - .072, .058 - length(m + vec2(.003, 0.)));
+      float white = max(smoothstep(e, -e, moon), smoothstep(e, -e, star(m - vec2(.052, 0.), .034))) * smoothstep(.1, .4, n.z);
+      cloth = mix(cloth, vec3(1., .97, .92), white);
+      f = mix(f, cloth * (.80 + .34 * sin(q.x * 16. - uTime * 2.6)) * (.70 + .5 * heat), flag);
+      f += vec3(1., .55, .20) * smoothstep(.05, .0, abs(h - up_to + .05)) * step(.001, uFlag) * step(uFlag, .999) * .8;
+    }
+    float floors = abs(fract((p.y) * 72.) - .5) * 2.;
+    float w = clamp(fwidth(p.y * 72.), 0., 1.);
+    float lines = mix(smoothstep(.12, .75, floors), .62, w);
+    // Panes of glass between the lines of light, and a few lit rooms where the fire is low.
+    vec2 cell = vec2(atan(n.x, n.z) * 11.5, p.y * 72.), cw = fwidth(cell);
+    float mullion = mix(smoothstep(.02, .10, abs(fract(cell.x) - .5)), .9, clamp(cw.x, 0., 1.));
+    lines *= .72 + .28 * mullion;
+    base *= .75 + .5 * hash(floor(cell));
+    float up_late = step(.90, hash(floor(cell) + 2.)) * mullion * (1. - clamp(cw.x, 0., 1.)) * smoothstep(.30, .06, heat) * step(h, .78);
+    glow += vec3(1., .70, .40) * up_late * .26 * smoothstep(.2, .7, floors);
+    glow += f * (.16 + .86 * lines);
+    // The slot under the crown.
+    float slot = smoothstep(.012, .006, abs(h - .80 - n.x * .02));
+    glow *= 1. - .88 * slot;
+    glow *= .55 + .45 * max(dot(n, eye), 0.);
+    // The curved glass keeps a cold sheen of the sky, broken by the panes.
+    vec3 r = reflect(-eye, normalize(n + (hash(floor(cell)) - .5) * .05));
+    float calm = smoothstep(.55, .10, heat) * (1. - flag);
+    glow += vec3(.10, .15, .24) * smoothstep(.45, 1., dot(r, normalize(vec3(-.55, .55, .62)))) * mullion * .45 * calm + vec3(.04, .06, .10) * calm * pow(1. - max(dot(n, eye), 0.), 3.);
+    shine = .5;
+  }
+  if (kind == 5) glow += base * (uv.x > 0. && uv.x < 1.06 && uv.y == 0. ? .55 + .75 * smoothstep(-.4, .5, sin(uTime * (1. + uv.x) + uv.x * 60.)) : 1.);
+  if (kind == 15) glow += base * 1.0;
+  if (kind == 17) {
+    vec3 cloth = uv.y > .667 ? vec3(.010, .22, .55) : uv.y > .333 ? vec3(.62, .015, .030) : vec3(.015, .30, .070);
+    vec2 m = (uv - .5) * vec2(2., 1.);
+    float moon = max(length(m + vec2(.05, 0.)) - .115, .095 - length(m + vec2(.022, 0.)));
+    cloth = mix(cloth, vec3(1.), max(step(moon, 0.), step(star(m - vec2(.085, 0.), .055), 0.)));
+    base = cloth; glow += cloth * .55 * (.7 + .3 * n.x);
+  }
+  if (kind == 19) {
+    // Sails let light through between their seams.
+    base *= 1. - .22 * smoothstep(.10, .0, abs(fract(uv.y) - .5)) * smoothstep(.6, .1, fwidth(uv.y));
+    light += vec3(.30, .30, .30) * (.4 + .6 * uv.x) + lamps * .5;
+  }
+  if (kind == 18) light += vec3(.35, .38, .44);
+  if (kind == 16) light += lamps * .9 + vec3(.05);
+  if (kind == 7) glow += base * mix(vec3(.24, .50, 1.05), vec3(.62, .58, 1.0), .5 + .5 * sin(uTime * .25 + up * 5.)) * (.75 * exp(-up * 1.1) + .35) * (.18 + .95 * pow(max(dot(n, normalize(vec3(-.55, -.25, .8))), 0.), 1.5));
+  // Coloured light washes over the white curves of the Heydar Aliyev Center and changes slowly.
+  if (kind == 9 && p.z > .2) glow += base * vec3(.42, .38, .34);
+  if (kind == 9 && p.z < .2) base *= mix(.52, 1., smoothstep(-.3, .9, dot(n, normalize(vec3(-.5, .8, .3)))));
+  if (kind == 9 && p.z < .2) glow += base * mix(mix(vec3(.62, .64, 1.0), vec3(.86, .80, 1.0), smoothstep(-.1, .25, up + .10 * sin(uTime * .3))), vec3(1.0, .88, .70), smoothstep(-.2, .8, n.x) * .6) * .40 * (.12 + .88 * vSky) * (.35 + .65 * max(dot(n, normalize(vec3(-.4, .5, .8))), 0.));
+  // Lamps stand at the foot of every wall and throw light up in fans.
+  if (kind == 6) glow += base * .60 * (.72 + .50 * cos(uv.x * 1.5708) * smoothstep(.0, .03, up)) * vec3(1., .66, .34) * exp(-max(up - .02, 0.) * 4.2) * (1. - snow) * (.05 + .85 * pow(max(dot(n, normalize(vec3(-.62, -.1, .75))), 0.), 1.7));
+
+  vec3 c = base * light * (.12 + .84 * vSky) + glow;
+  vec3 h = normalize(eye + normalize(vec3(-.55, .75, .55)));
+  c += shine * vec3(1., .9, .8) * pow(max(dot(n, h), 0.), 40.) * .6;
+  float bright = max(max(glow.r, glow.g), glow.b);
+  color = vec4(sqrt(clamp(liquid(c, p, uEye), 0., 1.)), clamp(bright * .8, 0., 1.));
+}
+
+"""}"
+}
+
+/// A rectangle over the whole target.
+pub fn screen_vertex() -> str {
+    """
+#version 300 es
+layout(location=0) in vec2 aPlace;
+out vec2 vAt;
+void main() { vAt = aPlace; gl_Position = vec4(aPlace, 0, 1); }
+
+"""
+}
+
+/// What is behind the city: a clear night, warm over the roofs.
+pub fn depth_fragment() -> str {
+    "$HEAD${"""
+in vec2 vAt;
+uniform vec3 uCrop;
+out vec4 color;
+void main() {
+  vec2 at = vAt / uCrop.z + uCrop.xy;
+  float d = length((at - vec2(-.10, -.10)) * vec2(.95, 1.15));
+  vec3 c = mix(vec3(.0150, .0300, .0600), vec3(.0022, .0050, .0125), smoothstep(.0, 1.05, d));
+  c += vec3(.060, .030, .013) * exp(-pow((at.y + .24) * 4.8, 2.)) * exp(-at.x * at.x * 1.8);
+  c += vec3(.012, .0018, .0045) * exp(-pow((at.y + .05) * 2.8, 2.));
+  color = vec4(sqrt(c) + (hash(gl_FragCoord.xy) - .5) / 255., 0);
+}
+
+"""}"
+}
+
+/// The water as Blood computed it: a net over the bay and the streets, lifted to its height.
+pub fn water_vertex() -> str {
+    """
+#version 300 es
+precision highp float;
+layout(location=0) in vec2 aPlace;
+uniform mat4 uCamera;
+uniform sampler2D uSea;
+out vec3 vPlace;
+out vec2 vSlope, vState;
+float level(ivec2 at) { return texelFetch(uSea, clamp(at, ivec2(0), ivec2(127)), 0).r; }
+void main() {
+  ivec2 at = ivec2(aPlace);
+  vec4 water = texelFetch(uSea, at, 0);
+  vec2 slope = vec2(level(at + ivec2(1, 0)) - level(at - ivec2(1, 0)), level(at + ivec2(0, 1)) - level(at - ivec2(0, 1))) * 32.;
+  vSlope = water.g > .004 ? clamp(slope, -1.5, 1.5) : vec2(0);
+  vState = water.gb;
+  vPlace = vec3((aPlace.x + .5) / 64. - 1., water.r, (aPlace.y + .5) / 64. - 1.);
+  gl_Position = uCamera * vec4(vPlace, 1);
+}
+
+"""
+}
+
+pub fn water_fragment() -> str {
+    "$HEAD${"""
+in vec3 vPlace;
+in vec2 vSlope, vState;
+uniform vec3 uEye;
+uniform vec2 uSize;
+uniform float uTime;
+uniform sampler2D uMirrored, uStreet;
+out vec4 color;
+float swell(vec2 p) {
+  return noise(p * vec2(26., 60.) + vec2(uTime * .5, uTime * .9)) + .5 * noise(p * vec2(70., 150.) - vec2(uTime * .7, uTime * .4));
+}
+void main() {
+  vec2 p = vPlace.xz;
+  if (dot(p, p) > .783) discard;
+  vec2 e = vec2(.004, 0);
+  float s = swell(p), high = vPlace.y - SEA;
+  vec2 tilt = vec2(swell(p + e.xy) - s, swell(p + e.yx) - s) * .8 + vSlope * .9;
+  vec3 n = normalize(vec3(-vSlope.x - tilt.x * .25, 1., -vSlope.y - tilt.y * .25)), eye = normalize(uEye - vPlace);
+  vec2 at = gl_FragCoord.xy / uSize;
+  vec3 seen = vec3(0);
+  // Waves draw every light out into a long broken stripe.
+  for (int i = 0; i < 7; i++) {
+    float k = float(i) - 3.;
+    vec2 q = at + tilt * vec2(.018, .05) + vec2(0., k * .0085 - high * .5);
+    vec3 m = texture(uMirrored, q).rgb;
+    seen += m * m * (1. - abs(k) * .2);
+  }
+  seen /= 4.6;
+  float face = pow(1. - max(dot(n, eye), 0.), 3.);
+  // The night sea: deep blue, green where a crest is thin enough for light to come through.
+  float steep = length(vSlope), crest = smoothstep(.012, .085, high);
+  vec3 lamps = texture(uStreet, p * .5 + .5).rgb;
+  lamps *= lamps;
+  float deep = 1. - exp(-vState.x * 26.);
+  vec3 c = mix(vec3(.018, .034, .046), vec3(.0022, .0095, .0230), deep);
+  c += vec3(.004, .055, .078) * crest * (.35 + .9 * smoothstep(.1, .9, steep));
+  c += lamps * vec3(.30, .34, .30) * (1. - .6 * deep);
+  c += seen * (.34 + .80 * face) * (1. - .65 * crest);
+  vec3 lit = normalize(vec3(-.55, .75, .55));
+  c += vec3(.55, .62, .66) * pow(max(dot(n, normalize(eye + lit)), 0.), 60.) * .9;
+  c += vec3(.16, .20, .22) * pow(max(0., s - 1.02), 2.) * 1.6;
+  // Foam breaks into lace as it dies.
+  vec2 q = p + .02 * vec2(noise(p * 40. + uTime * .2), noise(p * 40. + 7.));
+  float lace = 1. - abs(noise(q * 60.) * 2. - 1.) * 1.2 - abs(noise(q * 140. - uTime * .3) * 2. - 1.) * .6;
+  float edge = smoothstep(.0085, .002, vState.x) * step(.026, high) * .8;
+  float foam = smoothstep(.55, 1.05, max(vState.y, edge) * 1.05 + lace * .55);
+  c = mix(c, vec3(.50, .56, .60) * (.30 + .75 * max(dot(n, lit), 0.)) + lamps * .55, foam * .92);
+  color = vec4(sqrt(clamp(liquid(c, vPlace, uEye * .8), 0., 1.)), clamp(max(seen.r, seen.g) * .25, 0., 1.) * (1. - foam));
+}
+
+"""}"
+}
+
+/// Everything drawn as points: flakes, street lamps, smoke and sparks. `uKind` tells which.
+pub fn point_vertex() -> str {
+    """
+#version 300 es
+precision highp float;
+layout(location=0) in vec4 aFlake;
+uniform mat4 uCamera;
+uniform vec3 uEye;
+uniform float uPixel, uKind, uFine, uTime, uFocus;
+out float vNear, vSize, vRest, vGold, vClass, vTurn, vPart;
+void main() {
+  vec3 p = aFlake.xyz;
+  float w = fract(aFlake.w), size = .026;
+  vRest = vGold = vClass = 0.; vPart = 1.;
+  vTurn = w * 251. + uTime * (fract(w * 57.) - .5) * 1.6;
+  if (uKind < .5) {
+    vRest = aFlake.w >= 2. ? 1. : 0.;
+    // Dust, small flakes, larger ragged ones, and one crystal in a hundred. The fall grows with the same number.
+    vClass = w < .62 ? 0. : w < .935 ? 1. : w < .9945 ? 2. : 3.;
+    size = vClass < .5 ? .0030 : vClass < 1.5 ? mix(.0046, .0062, fract(w * 31.)) : vClass < 2.5 ? mix(.0085, .0110, fract(w * 77.)) : .0185;
+    size *= uFine * (1. - .35 * vRest);
+    if (vRest > .5) vClass = min(vClass, 1.);
+    // A few are leaves of gold that flash as they turn.
+    vGold = vRest < .5 && fract(w * 997.) < .006 ? .25 + .75 * pow(abs(sin(p.x * 19. + p.y * 31. + p.z * 23.)), 4.) : 0.;
+  } else if (uKind < 2.5 && uKind > 1.5) {
+    // Smoke from a chimney: it rises, bends with the air and thins out.
+    float t = fract(uTime * .11 + aFlake.w);
+    p += vec3(.014 * t * t + .004 * sin(t * 9. + aFlake.x * 60.), t * .055, 0.);
+    size = .006 + .020 * t; vPart = (1. - t) * smoothstep(0., .12, t);
+  } else if (uKind > 2.5) { size = .020; vPart = aFlake.w; }
+  gl_Position = uCamera * vec4(p, 1);
+  float d = clamp(1. - dot(p, normalize(uEye)), 0., 2.);
+  vNear = exp(-d * .55);
+  vSize = size * uPixel / gl_Position.w;
+  // Out of focus a flake grows wider and thinner.
+  float blur = uKind < .5 ? abs(gl_Position.w - uFocus) / gl_Position.w * uPixel * .010 : 0.;
+  blur = max(blur - 1.5, 0.);
+  if (uKind < .5) vPart = vSize * vSize / ((vSize + blur) * (vSize + blur));
+  if (blur > vSize * .5) vClass = min(vClass, 1.);
+  vSize += blur;
+  gl_PointSize = clamp(vSize, 1.5, 256.);
+}
+
+"""
+}
+
+pub fn point_fragment() -> str {
+    "$HEAD${"""
+in float vNear, vSize, vRest, vGold, vClass, vTurn, vPart;
+uniform float uKind;
+out vec4 color;
+void main() {
+  vec2 p = (gl_PointCoord - .5) * 2.;
+  float r = length(p);
+  if (uKind > 2.5) {
+    float a = (exp(-r * r * 40.) + .20 * exp(-r * r * 6.) * (1. - r)) * vPart;
+    color = vec4(vec3(1., .74, .34) * clamp(a * 1.2, 0., 1.), clamp(a, 0., 1.) * .8);
+    return;
+  }
+  if (uKind > 1.5) { float a = smoothstep(1., .0, r) * .16 * vPart; color = vec4(vec3(.42, .40, .44) * a, a); return; }
+  if (uKind > .5) {
+    float a = exp(-r * r * 30.) + .16 * exp(-r * r * 5.) * (1. - r);
+    color = vec4(vec3(1., .80, .52) * clamp(a, 0., 1.), clamp(a, 0., 1.) * .5);
+    return;
+  }
+  float c = cos(vTurn), s = sin(vTurn);
+  p = mat2(c, s, -s, c) * p;
+  float a = smoothstep(1., .25, r);
+  if (vClass > 2.5 && vSize > 9.) {
+    // A crystal: six arms with twigs, seen a little from the side.
+    p.y /= .45 + .55 * abs(cos(vTurn * .7 + 1.));
+    float k = atan(p.y, p.x), l = length(p), e = 2.4 / vSize;
+    k = abs(mod(k + .5236, 1.0472) - .5236);
+    vec2 q = l * vec2(cos(k), sin(k));
+    float arm = smoothstep(.055 + e, .055 - e, q.y) * step(q.x, .92);
+    for (int i = 0; i < 3; i++) {
+      float from = .34 + .19 * float(i), tall = .30 - .07 * float(i);
+      vec2 b = q - vec2(from, 0.);
+      float along = dot(b, vec2(.5, .866)), off = abs(dot(b, vec2(-.866, .5)));
+      arm = max(arm, smoothstep(.040 + e, .040 - e, off) * step(0., along) * step(along, tall));
+    }
+    float heart = smoothstep(.05 + e, .05 - e, abs(q.x * .97 - .17));
+    a = max(arm, heart) * .95 + .16 * smoothstep(.62, .0, l);
+  } else if (vClass > 1.5) {
+    // A ragged clump of small ones.
+    float k = atan(p.y, p.x);
+    float ragged = .70 + .16 * sin(k * 3. + vTurn) + .11 * sin(k * 7. - vTurn * 2.);
+    a = smoothstep(ragged, ragged * .30, r) * (.75 + .25 * sin(p.x * 9. + p.y * 5.));
+  }
+  a *= min(1., vSize * vSize / 2.25) * mix(vClass < .5 ? .46 : vClass < 1.5 ? .78 : .90, .42, vRest) * vPart;
+  vec3 tint = mix(vec3(.30, .38, .52), vec3(.92, .97, 1.), smoothstep(.35, .90, vNear));
+  tint = mix(tint, vec3(1., .72, .30), min(vGold * 3., 1.));
+  color = vec4(tint * a, vGold * a * .4 + a);
+}
+
+"""}"
+}
+
+/// Keeps only what glows, then blurs it one way at a time.
+pub fn blur_fragment() -> str {
+    "$HEAD${"""
+in vec2 vAt;
+uniform sampler2D uPicture;
+uniform vec2 uStep;
+uniform float uFirst;
+out vec4 color;
+void main() {
+  vec2 at = vAt * .5 + .5;
+  vec3 sum = vec3(0); float all = 0.;
+  for (int i = -7; i <= 7; i++) {
+    float w = exp(-float(i * i) / 20.);
+    vec4 c = texture(uPicture, at + uStep * float(i));
+    sum += c.rgb * c.rgb * (uFirst > .5 ? c.a : 1.) * w; all += w;
+  }
+  color = vec4(sqrt(sum / all), 1);
+}
+
+"""}"
+}

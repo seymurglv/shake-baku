@@ -1,0 +1,5 @@
+/// The snow globe without the browser: geometry of Baku, its light, the liquid and the snow.
+Package {
+    name: "scene"
+    version: "0.1.0"
+}

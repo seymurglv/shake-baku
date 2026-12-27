@@ -1,0 +1,496 @@
+namespace page
+
+const MAP: u32 = 256
+
+/// The arrays that the page keeps for us, by number: how many bytes each one needs.
+@export("globe_bytes")
+pub fn globe_bytes(array: u32, flakes: u32) -> u32 {
+    match array {
+        0 => std.mem.size_of<World>().to_u32(),
+        1 => flakes * 16,
+        2 | 3 => (scene.FIELD * 4).to_u32(),
+        4 => (scene.FIELD * 2).to_u32(),
+        5 => MAP * MAP * 4,
+        6 => (scene.PILES * 4).to_u32(),
+        7 => (scene.BAY_SIZE * 4).to_u32(),
+        8 => (scene.FIRE_SIZE * 4).to_u32(),
+        9 => MAP * MAP,
+        10 => (scene.BAY * scene.BAY * 16).to_u32(),
+        11 => (scene.SPRAY * 4).to_u32(),
+        12 => (scene.SWING_SIZE * 4).to_u32(),
+        _ => 0,
+    }
+}
+
+/// Builds the city, bakes its light and hands everything to the graphics card.
+@export("globe_open")
+pub fn globe_open(
+    mut world: [World], mut flakes: [f32], mut top: [f32], mut piles: [f32], mut bay: [f32], mut fire: [f32], mut picture: [u8],
+) needs { Gl } {
+    let city = scene.build_city()
+    city.mesh.join(scene.build_life())
+    let roofs = scene.roofs(city.mesh)
+    scene.shade(mut city.mesh, roofs)
+    for i in 0..top.len() { top[i] = roofs[i] }
+    let street = scene.street_light(city.lamps, roofs)
+    scene.scatter(mut flakes, top, mut piles)
+    scene.fill_bay(mut bay, top)
+    // The fire is already burning and the snow already lies when the page opens.
+    for i in 0..150u32 { scene.burn(mut fire, i.to_f32() / 60.0, 0.0166) }
+    for _ in 0..20u32 { scene.snow_picture(mut piles, mut picture, share(flakes)) }
+
+    let solid: [u8; 5] = [3, 3, 3, 3, 1]
+    let w = World.default()
+    w.flame_time = 2.5
+    w.film = -1.0
+    w.city = Gl.mesh(city.mesh.verts, city.mesh.faces, solid)
+    let stand = scene.build_stand()
+    w.stand = Gl.mesh(stand.verts, stand.faces, solid)
+    let glass = scene.build_glass()
+    w.glass = Gl.mesh(glass.verts, glass.faces, solid)
+    let none: Vec<f32> = []
+    let bare: Vec<f32> = []
+    for l in city.lamps {
+        if l.bare {
+            for f in [l.at.x, l.at.y, l.at.z, 1.0] { bare.push(f) }
+        }
+    }
+    let nothing: Vec<u32> = []
+    w.lamps = Gl.mesh(none, nothing, [4u8])
+    Gl.points(w.lamps, bare)
+    w.flakes = Gl.mesh(none, nothing, [4u8])
+    w.sparks = Gl.mesh(none, nothing, [4u8])
+    w.smoke = Gl.mesh(none, nothing, [4u8])
+    Gl.points(w.smoke, scene.chimneys(top))
+    w.spray = Gl.mesh(none, nothing, [4u8, 4])
+    let square: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0]
+    w.screen = Gl.mesh(square, [0u32, 1, 2, 0, 2, 3], [2u8])
+    let (sea, tiles) = sea_mesh(scene.BAY.to_u32() - 1)
+    w.water = Gl.mesh(sea, tiles, [2u8])
+    w.street = Gl.texture(MAP, MAP, 4, street)
+    w.snow = Gl.texture(MAP, MAP, 1, picture)
+    w.sea_map = Gl.texture(1, 1, 1, [0u8])
+    w.fire = Gl.texture(1, 1, 1, [0u8])
+    w.words = Gl.texture(1, 1, 1, [0u8])
+    
+    w.draw_city = Gl.program(city_vertex(), city_fragment())
+    w.draw_depth = Gl.program(screen_vertex(), depth_fragment())
+    w.draw_water = Gl.program(water_vertex(), water_fragment())
+    w.draw_points = Gl.program(point_vertex(), point_fragment())
+    w.draw_blur = Gl.program(screen_vertex(), blur_fragment())
+    w.draw_room = Gl.program(screen_vertex(), room_fragment())
+    w.draw_stand = Gl.program(world_vertex(), stand_fragment())
+    w.draw_glass = Gl.program(world_vertex(), glass_fragment())
+    world[0] = w
+}
+
+fn sea_mesh(n: u32) -> (Vec<f32>, Vec<u32>) {
+    let places: Vec<f32> = []
+    let faces: Vec<u32> = []
+    for j in 0..=n {
+        for i in 0..=n {
+            places.push(i.to_f32())
+            places.push(j.to_f32())
+        }
+    }
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * (n + 1) + i
+            for f in [a, a + 1, a + n + 2, a, a + n + 2, a + n + 1] { faces.push(f) }
+        }
+    }
+    (places, faces)
+}
+
+/// Flakes for one cell of the map when the snow counts as deep.
+fn share(flakes: [f32]) -> f32 { flakes.len().to_f32() / 4.0 * 0.38 / 26000.0 }
+
+/// Moves everything by `dt` seconds. `calm` is for people who asked their device for less motion.
+@export("globe_step")
+pub fn globe_step(
+    mut world: [World], mut flakes: [f32], mut field: [f32], mut next: [f32], mut work: [f32], top: [f32],
+    mut piles: [f32], mut bay: [f32], mut fire: [f32], mut spray: [f32], mut hangs: [f32], dt: f32, calm: bool,
+) -> u32 {
+    if !(dt > 0.0) || dt > 0.05 { return 0 }
+    let w = world[0]
+    w.time += dt
+    w.frame = w.frame.wrapping_add(1)
+    if w.film >= 0.0 {
+        // The film holds the globe with a hand of its own.
+        let before = w.film
+        w.film = if w.film + dt < scene.FILM_LONG { w.film + dt } else { -1.0 }
+        match scene.film_hand(w.film) {
+            .Some((x, y)) => {
+                w.hand.pose.held = 1.0
+                w.hand.pose.to_x = x
+                w.hand.pose.to_y = y
+            },
+            .None => if before > 5.0 { w.hand.pose.held = 0.0 },
+        }
+    } else if w.hand.pose.held > 0.5 {
+        w.hand.pressed += dt
+    }
+    w.hand.view.step(dt)
+    let shove = w.hand.pose.step(dt)
+    let model = w.hand.pose.model()
+    let shove = scene.Shove { push: scene.unturn(model, shove.push), spin: shove.spin }
+    // Even steps burn the fire, odd ones stir the liquid with what the glass did in both.
+    if w.frame % 2 == 1 { scene.urge(mut field, scene.Force {
+        shove: scene.Shove { push: shove.push.add(w.shoved.push).scale(0.5), spin: shove.spin.add(w.shoved.spin).scale(0.5) },
+        wind: scene.v3(w.hand.wind_x, 0.0, w.hand.wind_z),
+        touch: scene.v3(w.hand.at_x - w.hand.pose.x, w.hand.at_y - w.hand.pose.y, 0.0),
+        stroke: scene.v3(w.hand.go_x, w.hand.go_y, 0.0),
+        time: w.time,
+    }, dt * 2.0)
+    scene.stir(mut field, mut next, mut work, dt * 2.0)
+    }
+    w.shoved = shove
+    let down = scene.unturn(model, scene.v3(0.0, -1.0, 0.0))
+    w.flying = scene.drift(mut flakes, field, top, mut piles, mut bay, down, w.frame, dt)
+    // In the film the sea only rocks.
+    w.sea.step(mut bay, if w.film >= 0.0 { shove.push.scale(0.45) } else { shove.push }, down, scene.v3(w.hand.wind_x, 0.0, w.hand.wind_z), dt)
+    scene.splash(mut spray, bay, w.frame, dt)
+    scene.swing(mut hangs, shove.push, down, dt)
+    w.glint += dt
+    let slow = if calm { dt * 0.35 } else { dt }
+    w.flame_time += slow
+    if w.frame % 2 == 0 { scene.burn(mut fire, w.flame_time, slow * 2.0) }
+    let fade = std.f32.exp(-1.1 * dt)
+    w.hand.wind_x *= fade
+    w.hand.wind_z *= fade
+    let rest = std.f32.exp(-9.0 * dt)
+    w.hand.go_x *= rest
+    w.hand.go_y *= rest
+    world[0] = w
+    w.flying
+}
+
+/// Any touch ends the film.
+fn World.stop_film(mut w: World) {
+    if w.film >= 0.0 {
+        w.film = -1.0
+        w.hand.pose.held = 0.0
+    }
+}
+
+/// Starts the film from its beginning, or stops it.
+@export("globe_film")
+pub fn globe_film(mut world: [World], on: bool) {
+    let w = world[0]
+    w.stop_film()
+    if on {
+        w.film = 0.0
+        w.hand.view.zoom(0.5, 0.5, -9.0)
+    }
+    world[0] = w
+}
+
+/// Seconds since the film began, or less than zero.
+@export("globe_filmed")
+pub fn globe_filmed(world: [World]) -> f32 { world[0].film }
+
+@export("globe_press")
+pub fn globe_press(mut world: [World], x: f32, y: f32, aspect: f32) -> u32 {
+    let w = world[0]
+    w.stop_film()
+    let (px, py) = w.hand.aim(x, y, aspect)
+    let hit = w.hand.press(px, py)
+    world[0] = w
+    hit
+}
+
+/// What a pointer is above: 0 nothing, 1 the glass, 2 the stand.
+@export("globe_over")
+pub fn globe_over(world: [World], x: f32, y: f32, aspect: f32) -> u32 {
+    let (px, py) = world[0].hand.aim(x, y, aspect)
+    world[0].hand.over(px, py)
+}
+
+@export("globe_move")
+pub fn globe_move(mut world: [World], x: f32, y: f32, aspect: f32) {
+    let w = world[0]
+    let (px, py) = w.hand.aim(x, y, aspect)
+    w.hand.follow(px, py)
+    world[0] = w
+}
+
+@export("globe_release")
+pub fn globe_release(mut world: [World]) -> u32 {
+    let w = world[0]
+    let what = w.hand.release()
+    world[0] = w
+    what
+}
+
+/// Comes closer to a place of the screen, or moves away with a negative `by`, and shifts the picture by `x_by`, `y_by`.
+/// Answers whether less than the whole is seen.
+@export("globe_near")
+pub fn globe_near(mut world: [World], x: f32, y: f32, by: f32, x_by: f32, y_by: f32) -> bool {
+    for f in [x, y, by, x_by, y_by] { if !std.f32.is_finite(f) { return false } }
+    let w = world[0]
+    w.hand.view.zoom(x, y, std.f32.clamp(by, -9.0, 9.0))
+    w.hand.view.pan(x_by, y_by)
+    world[0] = w
+    w.hand.view.is_near()
+}
+
+/// A knock from a key or from the phone, in globe radii per second.
+@export("globe_knock")
+pub fn globe_knock(mut world: [World], x: f32, y: f32) {
+    if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+    let w = world[0]
+    w.hand.pose.knock(std.f32.clamp(x, -6.0, 6.0), std.f32.clamp(y, -6.0, 6.0))
+    world[0] = w
+}
+
+@export("globe_blow")
+pub fn globe_blow(mut world: [World], x: f32, z: f32) {
+    let w = world[0]
+    w.hand.blow(std.f32.clamp(x, -1.0, 1.0), std.f32.clamp(z, -1.0, 1.0), 1.4)
+    world[0] = w
+}
+
+@export("globe_watch")
+pub fn globe_watch(mut world: [World], between: f32) -> u32 {
+    let w = world[0]
+    let level = w.pace.watch(between)
+    world[0] = w
+    level
+}
+
+/// Counts the lying flakes again after some of them were taken away.
+@export("globe_recount")
+pub fn globe_recount(flakes: [f32], mut piles: [f32]) { scene.recount(flakes, mut piles) }
+
+/// Cleans the text of a visitor or of a link and answers how many bytes of `out` it takes.
+@export("globe_greeting")
+pub fn globe_greeting(raw: [u8], mut out: [u8]) -> u32 {
+    let clean: view str = scene.greeting(raw)
+    let bytes: [u8] = clean
+    let n = std.num.min(bytes.len(), out.len())
+    for i in 0..n { out[i] = bytes[i] }
+    n.to_u32()
+}
+
+/// Puts a line on the stand; a faint one is only an invitation to write. `focus` is 1 while it is being written.
+@export("globe_letters")
+pub fn globe_letters(mut world: [World], text: [u8], faint: bool, focus: f32) needs { Gl } {
+    let w = world[0]
+    w.wide = Gl.letters(w.words, text, faint)
+    w.focus = focus
+    world[0] = w
+}
+
+/// Draws one frame into a canvas of `width` by `height` pixels. The inside of the ball gets at most `most` pixels a side.
+@export("globe_draw")
+pub fn globe_draw(
+    mut world: [World], flakes: [f32], field: [f32], mut piles: [f32], bay: [f32], fire: [f32], spray: [f32], hangs: [f32],
+    mut sheet: [f32], mut picture: [u8], width: u32, height: u32, most: u32,
+) needs { Gl } {
+    if width == 0 || height == 0 { return }
+    let w = world[0]
+    let aspect = width.to_f32() / height.to_f32()
+    let filmed = w.film >= 0.0
+    let shot = if filmed { scene.shot(w.film) } else {
+        scene.Shot { eye: scene.eye(), target: scene.target(), half: scene.half_view(aspect), soft: 0.0, light: 1.0 }
+    }
+    let half = if filmed { shot.half * std.f32.max(1.0, 0.88 / aspect) } else { shot.half }
+    let model = w.hand.pose.model()
+    let sight = scene.look_at(shot.eye, shot.target)
+    let glass_to_eye = std.f32.sqrt(shot.eye.dot(shot.eye))
+    let room = scene.mat_mul(scene.perspective(2.0 * std.f32.atan(half), aspect, if glass_to_eye > 3.5 { 1.0 } else { 0.12 }, 20.0), sight)
+    let camera = scene.mat_mul(room, model)
+    let (view_x, view_y) = w.hand.view.middle()
+    let near = w.hand.view.scale()
+    let camera = scene.crop(camera, view_x, view_y, near)
+    let room = scene.crop(room, view_x, view_y, near)
+    // Inside, the globe stands still and the eye moves around it.
+    let see = scene.unturn(model, shot.eye.sub(scene.v3(model[12], model[13], model[14])))
+    let far = std.f32.sqrt(see.dot(see))
+    let reach = 1.0 / std.f32.sqrt(far * far - 1.0) * 1.03
+    let inside = scene.mat_mul(scene.perspective(2.0 * std.f32.atan(reach), 1.0, std.f32.clamp(far - 1.0, 0.05, 1.0), 20.0), scene.look_at(see, scene.v3(0.0, 0.0, 0.0)))
+
+    let ahead = shot.target.sub(shot.eye).unit()
+    let right = ahead.cross(scene.v3(0.0, 1.0, 0.0)).unit().scale(half * aspect)
+    let up = right.cross(ahead).unit().scale(half)
+    let ahead = ahead.add(right.scale(view_x)).add(up.scale(view_y))
+    let right = right.scale(1.0 / near)
+    let up = up.scale(1.0 / near)
+
+    // Only the part of the inside that the glass shows is drawn: look through it at a grid of points.
+    let (x0, x1, y0, y1) = (1.0f32, -1.0f32, 1.0f32, -1.0f32)
+    for j in 0..9u32 {
+        for i in 0..9u32 {
+            let d = ahead.add(right.scale(i.to_f32() / 4.0 - 1.0)).add(up.scale(j.to_f32() / 4.0 - 1.0)).unit()
+            let (x, y) = scene.lens(see, scene.unturn(model, d), inside)
+            x0 = std.f32.min(x0, x)
+            x1 = std.f32.max(x1, x)
+            y0 = std.f32.min(y0, y)
+            y1 = std.f32.max(y1, y)
+        }
+    }
+    let part = 1.0 / std.f32.clamp(std.f32.max(x1 - x0, y1 - y0) * 0.5 * 1.06, 0.05, 1.0)
+    let part_x = (x0 + x1) * 0.5
+    let part_y = (y0 + y1) * 0.5
+    let inside = scene.crop(inside, part_x, part_y, part)
+
+    // The picture of the inside covers only the ball. Its size follows the resting globe, so it doesn't change in motion.
+    let wide = if filmed { std.num.max(width, height).to_f32() * 1.1 } else { 0.2005 / half * height.to_f32() * 1.25 }
+    let size = (std.f32.clamp(wide, 128.0, most.to_f32()) / 16.0).to_u32() * 16
+    if size != w.size {
+        if w.size != 0 { for t in [w.inside, w.mirrored, w.glow_a, w.glow_b] { Gl.drop_target(t) } }
+        w.inside = Gl.target(size, size, true)
+        w.mirrored = Gl.target(size / 2, size / 2, true)
+        w.glow_a = Gl.target(size / 4, size / 4, false)
+        w.glow_b = Gl.target(size / 4, size / 4, false)
+        w.size = size
+        world[0] = w
+    }
+    let at: [f32; 3] = [see.x, see.y, see.z]
+    let whole = size.to_f32()
+    let cut: [f32; 3] = [part_x, part_y, part]
+
+    // What Blood computed for this frame.
+    let cells = scene.BAY * scene.BAY * 4
+    scene.bay_picture(bay, mut sheet[0..cells])
+    Gl.numbers(w.sea_map, scene.BAY.to_u32(), sheet[0..cells])
+    let sparks = scene.FIRE * scene.FIRE
+    scene.fire_picture(fire, mut picture[0..sparks])
+    Gl.repaint(w.fire, scene.FIRE.to_u32(), scene.FIRE.to_u32(), 1, picture[0..sparks])
+    if w.frame % 2 == 0 {
+        scene.snow_picture(mut piles, mut picture, share(flakes))
+        Gl.repaint(w.snow, MAP, MAP, 1, picture)
+    }
+
+    // The city upside down, for the water.
+    Gl.into(w.mirrored, size / 2, size / 2)
+    draw_city(w, inside, at, cut, 1.0)
+    Gl.settle(w.mirrored)
+
+    Gl.into(w.inside, size, size)
+    draw_city(w, inside, at, cut, 0.0)
+    Gl.use_program(w.draw_water)
+    Gl.set("uCamera", inside)
+    Gl.set("uEye", at)
+    Gl.set("uTime", [w.flame_time])
+    Gl.set("uSize", [whole, whole])
+    Gl.bind("uMirrored", 0, w.mirrored)
+    Gl.bind("uSea", 1, w.sea_map)
+    Gl.bind("uStreet", 2, w.street)
+    Gl.draw(w.water)
+    Gl.blend(true)
+    Gl.use_program(w.draw_points)
+    Gl.set("uCamera", inside)
+    Gl.set("uEye", at)
+    Gl.set("uPixel", [whole / reach * 0.5 * part])
+    Gl.set("uTime", [w.flame_time])
+    Gl.set("uFine", [std.f32.clamp(std.f32.pow(24000.0 / (flakes.len().to_f32() * 0.25 + 1.0), 0.20), 0.7, 1.15)])
+    // The focus lies on the landmarks; when the city is soft it is on the flakes in front.
+    Gl.set("uFocus", [scene.mix(far - 0.15, far - 0.88, shot.soft)])
+    Gl.set("uKind", [1.0f32])
+    Gl.draw(w.lamps)
+    Gl.set("uKind", [2.0f32])
+    Gl.draw(w.smoke)
+    if filmed {
+        let stars = scene.SPARKS * 4
+        if scene.firework(mut sheet[0..stars], w.film) {
+            Gl.set("uKind", [3.0f32])
+            Gl.points(w.sparks, sheet[0..stars])
+            Gl.draw(w.sparks)
+        }
+    }
+    Gl.set("uKind", [0.0f32])
+    Gl.points(w.flakes, flakes)
+    Gl.draw(w.flakes)
+    Gl.set("uFine", [1.0f32])
+    Gl.points(w.spray, spray)
+    Gl.draw(w.spray)
+    Gl.blend(false)
+    Gl.settle(w.inside)
+
+    // Glow around the lights.
+    Gl.depth(false)
+    let step = 4.0 / whole
+    Gl.use_program(w.draw_blur)
+    Gl.into(w.glow_a, size / 4, size / 4)
+    Gl.bind("uPicture", 0, w.inside)
+    Gl.set("uStep", [step, 0.0])
+    Gl.set("uFirst", [1.0f32])
+    Gl.draw(w.screen)
+    Gl.into(w.glow_b, size / 4, size / 4)
+    Gl.bind("uPicture", 0, w.glow_a)
+    Gl.set("uStep", [0.0, step])
+    Gl.set("uFirst", [0.0f32])
+    Gl.draw(w.screen)
+
+    // The room, the ball and the stand that holds it. The table is polished, so the stand is there twice.
+    let light: [f32; 1] = [shot.light]
+    let table = 2.0 * scene.TABLE
+    let flip: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, table, 0.0, 1.0]
+    let low = scene.unturn(model, scene.v3(shot.eye.x - model[12], table - shot.eye.y - model[13], shot.eye.z - model[14]))
+    Gl.depth(true)
+    Gl.into(0, width, height)
+    draw_stand(w, scene.mat_mul(room, scene.mat_mul(flip, model)), model, [low.x, low.y, low.z], hangs, light, 1.0)
+    Gl.depth(false)
+    Gl.blend(true)
+    Gl.use_program(w.draw_room)
+    Gl.set("uEye", [shot.eye.x, shot.eye.y, shot.eye.z])
+    Gl.set("uLift", [w.hand.pose.x, w.hand.pose.y])
+    Gl.set("uAhead", [ahead.x, ahead.y, ahead.z])
+    Gl.set("uRight", [right.x, right.y, right.z])
+    Gl.set("uUp", [up.x, up.y, up.z])
+    Gl.set("uLight", light)
+    Gl.draw(w.screen)
+    Gl.blend(false)
+    Gl.depth(true)
+    Gl.use_program(w.draw_glass)
+    Gl.set("uCamera", camera)
+    Gl.set("uModel", model)
+    Gl.set("uInside", inside)
+    Gl.set("uEye", at)
+    Gl.set("uSoft", [shot.soft])
+    Gl.set("uCut", [std.f32.min(part, 8.0), std.f32.min(part, 8.0)])
+    Gl.set("uLight", light)
+    Gl.bind("uCity", 0, w.inside)
+    Gl.bind("uGlow", 1, w.glow_b)
+    Gl.draw(w.glass)
+    draw_stand(w, camera, model, at, hangs, light, 0.0)
+}
+
+fn draw_stand(w: World, camera: [f32; 16], model: [f32; 16], eye: [f32; 3], hangs: [f32], light: [f32; 1], under: f32) needs { Gl } {
+    Gl.use_program(w.draw_stand)
+    Gl.set("uCamera", camera)
+    Gl.set("uModel", model)
+    Gl.set("uEye", eye)
+    Gl.set("uSwing", hangs[0..scene.PENDANTS * 2])
+    Gl.set("uWide", [w.wide])
+    Gl.set("uFocus", [w.focus])
+    Gl.set("uTime", [w.flame_time])
+    Gl.set("uGlint", [scene.glint(w.glint, w.film)])
+    Gl.set("uUnder", [under])
+    Gl.set("uLight", light)
+    Gl.bind("uWords", 0, w.words)
+    Gl.draw(w.stand)
+}
+
+fn draw_city(w: World, camera: [f32; 16], eye: [f32; 3], crop: [f32; 3], mirror: f32) needs { Gl } {
+    Gl.depth(false)
+    Gl.use_program(w.draw_depth)
+    Gl.set("uCrop", crop)
+    Gl.draw(w.screen)
+    Gl.depth(true)
+    Gl.use_program(w.draw_city)
+    Gl.set("uCamera", camera)
+    Gl.set("uEye", eye)
+    Gl.set("uTime", [w.flame_time])
+    Gl.set("uMirror", [mirror])
+    Gl.set("uFlag", [scene.flag_light(w.flame_time, w.film)])
+    Gl.set("uBoats", scene.moorings())
+    let ship = scene.cruise(w.flame_time)
+    Gl.set("uCruise", [ship.x, ship.y, ship.z])
+    Gl.bind("uStreet", 0, w.street)
+    Gl.bind("uSnow", 1, w.snow)
+    Gl.bind("uFire", 2, w.fire)
+    Gl.bind("uSea", 3, w.sea_map)
+    Gl.draw(w.city)
+}

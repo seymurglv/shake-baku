@@ -1,0 +1,61 @@
+namespace scene
+
+/// The most characters that fit on the stand.
+pub const LETTERS: u64 = 36
+
+/// Makes a stranger's text safe to show: valid characters only, no line breaks, no invisible or direction-changing
+/// marks, single spaces, and no longer than the stand is wide.
+pub fn greeting(raw: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(raw)
+    let out = ""
+    let count: u64 = 0
+    let gap = false
+    let marks: u32 = 0
+    for c in text.chars() {
+        if count >= LETTERS { break }
+        if blank(c) {
+            gap = count > 0
+        } else if !hidden(c) {
+            // A pile of accents on one letter would climb out of the stand.
+            let mark = c >= 0x300 && c <= 0x36F
+            marks = if mark { marks + 1 } else { 0 }
+            if marks <= 2 && !(mark && count == 0) {
+                if gap && count + 1 < LETTERS {
+                    out.push(" ")
+                    count += 1
+                }
+                gap = false
+                std.text.push_char(mut out, c)
+                count += 1
+            }
+        }
+    }
+    out
+}
+
+fn blank(c: u32) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x3000 }
+
+fn hidden(c: u32) -> bool {
+    c < 32 || (c >= 0x7F && c < 0xA0) || c == 0xAD || c == 0x61C || c == 0x34F || c == 0x115F || c == 0x1160 || c == 0x3164
+        || (c >= 0x200B && c <= 0x200F && c != 0x200D) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F)
+        || c == 0xFEFF || (c >= 0xFFF0 && c <= 0xFFFD) || (c >= 0xE0000 && c <= 0xE0FFF) || (c >= 0xE000 && c <= 0xF8FF) || c >= 0xF0000
+}
+
+test "a greeting keeps letters of every kind" {
+    assert greeting("Yeni iliniz mübarək, Aysel!") == "Yeni iliniz mübarək, Aysel!"
+    assert greeting("\u{421} \u{41d}\u{43e}\u{432}\u{44b}\u{43c} \u{433}\u{43e}\u{434}\u{43e}\u{43c}") == "\u{421} \u{41d}\u{43e}\u{432}\u{44b}\u{43c} \u{433}\u{43e}\u{434}\u{43e}\u{43c}"
+}
+
+test "a greeting loses what could deceive or break the line" {
+    assert greeting("  a\n\n b\u{202E}c\u{200B} ") == "a bc"
+    assert greeting("\u{0}\u{7}") == ""
+    assert greeting(b"\xff\xfeok") == "ok"
+}
+
+test "a greeting is cut to the width of the stand" {
+    let long = ""
+    for _ in 0..500u32 { long.push("ə") }
+    let n: u64 = 0
+    for _ in greeting(long).chars() { n += 1 }
+    assert n == LETTERS
+}

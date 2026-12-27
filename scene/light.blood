@@ -1,0 +1,113 @@
+namespace scene
+
+/// The city from above: a square map over x and z from -1 to 1.
+pub const MAP: u64 = 256
+
+fn cell(a: f32) -> f32 { (a + 1.0) * 0.5 * MAP.to_f32() }
+
+/// The highest point of the mesh above every cell of the map.
+pub fn roofs(m: Mesh) -> Vec<f32> {
+    let top: Vec<f32> = Vec.filled<f32>(MAP * MAP, SEA)
+    let last = MAP.to_f32() - 1.0
+    for f in 0..m.faces.len() / 3 {
+        let a = m.at(m.faces[f * 3])
+        let b = m.at(m.faces[f * 3 + 1])
+        let c = m.at(m.faces[f * 3 + 2])
+        let ax = cell(a.x) - 0.5
+        let az = cell(a.z) - 0.5
+        let bx = cell(b.x) - 0.5
+        let bz = cell(b.z) - 0.5
+        let cx = cell(c.x) - 0.5
+        let cz = cell(c.z) - 0.5
+        let area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+        if std.f32.abs(area) > 0.0001 {
+            let x0 = std.f32.clamp(std.f32.ceil(std.f32.min(ax, std.f32.min(bx, cx))), 0.0, last).to_u64()
+            let x1 = std.f32.clamp(std.f32.floor(std.f32.max(ax, std.f32.max(bx, cx))), 0.0, last).to_u64()
+            let z0 = std.f32.clamp(std.f32.ceil(std.f32.min(az, std.f32.min(bz, cz))), 0.0, last).to_u64()
+            let z1 = std.f32.clamp(std.f32.floor(std.f32.max(az, std.f32.max(bz, cz))), 0.0, last).to_u64()
+            for z in z0..z1 + 1 {
+                for x in x0..x1 + 1 {
+                    let px = x.to_f32() - ax
+                    let pz = z.to_f32() - az
+                    let v = (px * (cz - az) - pz * (cx - ax)) / area
+                    let w = ((bx - ax) * pz - (bz - az) * px) / area
+                    if v >= -0.001 && w >= -0.001 && v + w <= 1.001 {
+                        let y = a.y + v * (b.y - a.y) + w * (c.y - a.y)
+                        if y > top[z * MAP + x] { top[z * MAP + x] = y }
+                    }
+                }
+            }
+        }
+    }
+    top
+}
+
+/// Writes into every vertex how much of the sky it sees.
+pub fn shade(mut m: Mesh, top: [f32]) {
+    let last = MAP.to_f32() - 1.0
+    let around: Vec<(f32, f32)> = []
+    for d in 0..12u32 { around.push(std.f32.sin_cos((d.to_f32() + 0.5) / 12.0 * std.f32.TAU)) }
+    for i in 0..m.verts.len() / STRIDE {
+        let k = i * STRIDE
+        let p = v3(m.verts[k], m.verts[k + 1], m.verts[k + 2])
+        let n = v3(m.verts[k + 3], m.verts[k + 4], m.verts[k + 5])
+        let open: f32 = 0.0
+        let whole: f32 = 0.0
+        for (s, c) in around {
+            let facing = std.f32.max(0.0, n.x * c + n.z * s) + std.f32.max(0.0, n.y) * 0.8 + 0.05
+            let rise: f32 = 0.0
+            for q in 1..8u32 {
+                let far = 0.010 * q.to_f32() * (1.0 + 0.25 * q.to_f32())
+                let x = cell(p.x + n.x * 0.006 + c * far)
+                let z = cell(p.z + n.z * 0.006 + s * far)
+                if x >= 0.0 && z >= 0.0 && x <= last && z <= last {
+                    let h = top[z.to_u64() * MAP + x.to_u64()] - p.y - 0.004
+                    if h > 0.0 { rise = std.f32.max(rise, h / std.f32.sqrt(h * h + far * far)) }
+                }
+            }
+            open += facing * (1.0 - rise)
+            whole += facing
+        }
+        m.verts[k + 12] = std.f32.clamp(open / whole, 0.0, 1.0)
+    }
+}
+
+/// The light of the lamps on the ground, as red, green, blue and roof height in four bytes per cell.
+pub fn street_light(lamps: [Lamp], top: [f32]) -> Vec<u8> {
+    let sum: Vec<f32> = Vec.filled<f32>(MAP * MAP * 3, 0.0)
+    let size = MAP.to_f32()
+    for l in lamps {
+        let reach = l.reach * 2.2
+        let x0 = std.f32.clamp(cell(l.at.x - reach), 0.0, size - 1.0).to_u64()
+        let x1 = std.f32.clamp(cell(l.at.x + reach), 0.0, size - 1.0).to_u64()
+        let z0 = std.f32.clamp(cell(l.at.z - reach), 0.0, size - 1.0).to_u64()
+        let z1 = std.f32.clamp(cell(l.at.z + reach), 0.0, size - 1.0).to_u64()
+        for z in z0..z1 + 1 {
+            for x in x0..x1 + 1 {
+                let dx = (x.to_f32() + 0.5) / size * 2.0 - 1.0 - l.at.x
+                let dz = (z.to_f32() + 0.5) / size * 2.0 - 1.0 - l.at.z
+                let q = (dx * dx + dz * dz) / (l.reach * l.reach)
+                let power = std.f32.exp(-q * 2.0) * (if l.bare { 0.55 } else { 0.8 })
+                let k = (z * MAP + x) * 3
+                sum[k] += l.r * power
+                sum[k + 1] += l.g * power
+                sum[k + 2] += l.b * power
+            }
+        }
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(MAP * MAP * 4)
+    for i in 0..MAP * MAP {
+        for ch in 0..3u64 { out.push(((1.0 - std.f32.exp(-sum[i * 3 + ch])) * 255.0).to_u8()) }
+        out.push(std.f32.clamp((top[i] - SEA) * 200.0, 0.0, 255.0).to_u8())
+    }
+    out
+}
+
+test "roofs see a block from above" {
+    let m = Mesh.new()
+    m.block(v3(0.0, SEA, 0.0), 0.5, 0.3, 0.5, 0.0, 0.1, SAND)
+    let top = roofs(m)
+    let middle = MAP / 2 * MAP + MAP / 2
+    assert std.f32.abs(top[middle] - SEA - 0.3) < 0.001
+    assert top[0] == SEA
+}

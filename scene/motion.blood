@@ -1,0 +1,107 @@
+namespace scene
+
+/// How the globe is held: where it is, how it leans and how fast both change.
+@repr(C)
+@derive(Copy, Default)
+pub struct Pose {
+    pub x: f32, pub y: f32, pub roll: f32, pub pitch: f32, pub yaw: f32,
+    pub dx: f32, pub dy: f32, pub droll: f32, pub dpitch: f32, pub dyaw: f32,
+    /// Where the hand wants it, and whether there is a hand.
+    pub to_x: f32, pub to_y: f32, pub held: f32,
+}
+
+/// What the liquid feels while the glass moves around it.
+@repr(C)
+@derive(Copy, Default)
+pub struct Shove {
+    pub push: V3
+    pub spin: V3
+}
+
+fn spring(at: f32, speed: f32, to: f32, stiff: f32, damp: f32, dt: f32) -> f32 { speed + ((to - at) * stiff - speed * damp) * dt }
+
+fn soft(x: f32, most: f32) -> f32 { most * std.f32.tanh(x / most) }
+
+/// Lets the globe follow the hand, or swing back to its place on the table.
+pub fn Pose.step(mut p: Pose, dt: f32) -> Shove {
+    let old = p
+    let held = p.held > 0.5
+    let to_x = if held { soft(p.to_x, 0.55) } else { 0.0 }
+    let to_y = if held { soft(std.f32.max(p.to_y, 0.0), 0.45) } else { 0.0 }
+    let stiff: f32 = if held { 260.0 } else { 120.0 }
+    let damp: f32 = if held { 22.0 } else { 9.0 }
+    p.dx = spring(p.x, p.dx, to_x, stiff, damp, dt)
+    p.dy = spring(p.y, p.dy, to_y, stiff, damp, dt)
+    p.x += p.dx * dt
+    p.y += p.dy * dt
+    if p.y < 0.0 {
+        // The table.
+        p.y = 0.0
+        p.dy = std.f32.abs(p.dy) * 0.25
+    }
+    p.droll = spring(p.roll, p.droll, soft(-p.x * 0.45 - p.dx * 0.055, 0.42), 170.0, 13.0, dt)
+    p.dpitch = spring(p.pitch, p.dpitch, soft(p.y * 0.30 + p.dy * 0.035, 0.22), 170.0, 13.0, dt)
+    p.dyaw = spring(p.yaw, p.dyaw, soft(p.x * 0.8, 0.5), 90.0, 12.0, dt)
+    p.roll += p.droll * dt
+    p.pitch += p.dpitch * dt
+    p.yaw += p.dyaw * dt
+    let k = 1.0 / dt
+    Shove {
+        push: v3((p.dx - old.dx) * k, (p.dy - old.dy) * k, 0.0),
+        spin: v3((p.dpitch - old.dpitch) * k, (p.dyaw - old.dyaw) * k, (p.droll - old.droll) * k),
+    }
+}
+
+/// A sudden knock, from a key or from the phone itself.
+pub fn Pose.knock(mut p: Pose, x: f32, y: f32) {
+    p.dx = std.f32.clamp(p.dx + x, -9.0, 9.0)
+    p.dy = std.f32.clamp(p.dy + y, -9.0, 9.0)
+}
+
+/// From the globe's own space to the room. A leaning globe stands on the edge of its foot.
+pub fn Pose.model(p: Pose) -> [f32; 16] {
+    let (sr, cr) = std.f32.sin_cos(p.roll)
+    let (sp, cp) = std.f32.sin_cos(p.pitch)
+    let (sy, cy) = std.f32.sin_cos(p.yaw)
+    let roll: [f32; 16] = [cr, sr, 0.0, 0.0, -sr, cr, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    let pitch: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, cp, sp, 0.0, 0.0, -sp, cp, 0.0, 0.0, 0.0, 0.0, 1.0]
+    let yaw: [f32; 16] = [cy, 0.0, -sy, 0.0, 0.0, 1.0, 0.0, 0.0, sy, 0.0, cy, 0.0, 0.0, 0.0, 0.0, 1.0]
+    let m = mat_mul(roll, mat_mul(pitch, yaw))
+    let lift = 1.08 * (std.f32.abs(sr) + std.f32.abs(sp)) + TABLE * (1.0 - cr * cp)
+    m[12] = p.x
+    m[13] = p.y + lift
+    m
+}
+
+/// Takes a direction from the room into the globe's own space.
+pub fn unturn(m: [f32; 16], d: V3) -> V3 {
+    v3(
+        m[0] * d.x + m[1] * d.y + m[2] * d.z,
+        m[4] * d.x + m[5] * d.y + m[6] * d.z,
+        m[8] * d.x + m[9] * d.y + m[10] * d.z,
+    )
+}
+
+test "a released globe comes to rest on the table" {
+    let p = Pose.default()
+    p.held = 1.0
+    p.to_x = 0.6
+    p.to_y = 0.4
+    for _ in 0..60u32 { let _ = p.step(0.0166) }
+    assert p.x > 0.3
+    p.held = 0.0
+    for _ in 0..400u32 { let _ = p.step(0.0166) }
+    assert std.f32.abs(p.x) < 0.001
+    assert std.f32.abs(p.roll) < 0.001
+    assert p.y >= 0.0 && p.y < 0.001
+}
+
+test "the wildest knocks keep the globe in sight" {
+    let p = Pose.default()
+    for i in 0..600u32 {
+        p.knock(hash(i) * 40.0 - 20.0, hash(i + 5000) * 40.0 - 20.0)
+        let _ = p.step(0.0333)
+        assert std.f32.abs(p.x) < 1.5 && p.y < 1.5
+        assert std.f32.abs(p.roll) < 1.2
+    }
+}

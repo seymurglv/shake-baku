@@ -1,0 +1,31 @@
+namespace page
+
+/// The few calls of WebGL that the drawing needs. `web/globe.js` answers them.
+pub extern service Gl {
+    fn program(vertex: [u8], fragment: [u8]) -> u32 = "gl_program";
+    /// `layout` holds the size of every vertex attribute, in floats.
+    fn mesh(vertices: [f32], faces: [u32], layout: [u8]) -> u32 = "gl_mesh";
+    /// Replaces the vertices of a mesh and draws them as points.
+    fn points(mesh: u32, vertices: [f32]) = "gl_points";
+    fn draw(mesh: u32) = "gl_draw";
+    /// `channels` is 1 or 4.
+    fn texture(width: u32, height: u32, channels: u32, pixels: [u8]) -> u32 = "gl_texture";
+    fn repaint(texture: u32, width: u32, height: u32, channels: u32, pixels: [u8]) = "gl_repaint";
+    /// Fills a square texture with exact numbers, four for each point.
+    fn numbers(texture: u32, size: u32, values: [f32]) = "gl_numbers";
+    /// Writes a line of text into a texture, 16 times as wide as high: its body in red, its outline in green.
+    /// Answers which part of the width it takes.
+    fn letters(texture: u32, text: [u8], faint: bool) -> f32 = "gl_letters";
+    /// A picture to draw into; `smooth` asks for smoothed edges and a depth buffer.
+    fn target(width: u32, height: u32, smooth: bool) -> u32 = "gl_target";
+    fn drop_target(target: u32) = "gl_drop_target";
+    /// Draws into a target from now on; 0 is the screen.
+    fn into(target: u32, width: u32, height: u32) = "gl_into";
+    /// Makes what was drawn into a target ready to be read as a texture.
+    fn settle(target: u32) = "gl_settle";
+    fn use_program(program: u32) = "gl_use";
+    fn set(name: [u8], values: [f32]) = "gl_set";
+    fn bind(name: [u8], slot: u32, texture: u32) = "gl_bind";
+    fn blend(on: bool) = "gl_blend";
+    fn depth(on: bool) = "gl_depth";
+}

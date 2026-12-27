@@ -1,0 +1,301 @@
+namespace scene
+
+/// Cells along one side of the water's map, over x and z from -1 to 1.
+pub const BAY: u64 = 128
+
+const SEA_CELLS: u64 = BAY * BAY
+
+/// Numbers for the water: depth, the ground under it, flow to the right and to the front, foam,
+/// a spare plane and how fast the water rises.
+pub const BAY_SIZE: u64 = SEA_CELLS * 7
+
+const GROUND_AT: u64 = SEA_CELLS
+const RIGHT: u64 = SEA_CELLS * 2
+const FRONT: u64 = SEA_CELLS * 3
+const FOAM: u64 = SEA_CELLS * 4
+const SPARE: u64 = SEA_CELLS * 5
+const RISE: u64 = SEA_CELLS * 6
+
+/// How deep the bay is, in globe radii.
+const DEEP: f32 = 0.085
+const PULL: f32 = 2.2
+const CELL: f32 = 2.0 / 128.0
+
+/// Water that rises fast pushes back as if it stood higher by this many seconds of its rise. It rounds off every spike.
+const STIFF: f32 = 0.009
+
+/// How angry the sea is: shaking adds to it, time takes away.
+@repr(C)
+@derive(Copy, Default)
+pub struct Sea { pub anger: f32, beat: f32, turn: bool }
+
+fn place(i: u64) -> f32 { (i.to_f32() + 0.5) * CELL - 1.0 }
+
+/// The cell of the water's map under a point.
+@inline
+pub fn bay_cell(x: f32, z: f32) -> u64 {
+    let last = BAY.to_f32() - 2.0
+    let cx = std.f32.clamp((x + 1.0) * 0.5 * BAY.to_f32(), 1.0, last).to_u32()
+    let cz = std.f32.clamp((z + 1.0) * 0.5 * BAY.to_f32(), 1.0, last).to_u32()
+    cz.to_u64() * BAY + cx.to_u64()
+}
+
+/// The height of the water in a cell, or far below when the cell is dry.
+@inline
+pub fn water_level(b: [f32], cell: u64) -> f32 { if b[cell] > 0.0025 { b[cell] + b[GROUND_AT + cell] } else { -9.0 } }
+
+/// A flake falls into the water and pushes a little of it aside.
+@inline
+pub fn plop(mut b: [f32], cell: u64) {
+    if b[cell] > 0.01 && b[cell + 1] > 0.01 {
+        b[cell] -= 0.0005
+        b[cell + 1] += 0.0005
+    }
+}
+
+/// Fills the bay and leaves the city dry. `top` holds the roofs: great buildings stand in the way of the water.
+pub fn fill_bay(mut b: [f32], top: [f32]) {
+    for z in 0..BAY {
+        for x in 0..BAY {
+            let i = z * BAY + x
+            let px = place(x)
+            let pz = place(z)
+            let inside = px * px + pz * pz < GROUND_RADIUS * GROUND_RADIUS
+            let bay = pz > shore(px)
+            let ground = if !inside { 1.0 } else if bay { SEA - DEEP } else { land(px, pz) }
+            if inside && !bay {
+                let k = z * 2 * MAP + x * 2
+                let roof = (top[k] + top[k + 1] + top[k + MAP] + top[k + MAP + 1]) * 0.25
+                if roof > ground + 0.10 { ground = roof }
+            }
+            b[GROUND_AT + i] = ground
+            b[i] = if inside && bay { DEEP } else { 0.0 }
+        }
+    }
+}
+
+@inline
+fn at4(b: [f32], i: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(b, i) }
+
+@inline
+fn all4(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+/// Speeds the flow through one side of four cells: water runs downhill and leans against the motion of the glass.
+@inline
+fn flow_on(mut b: [f32], flow: u64, i: u64, next: u64, lean: f32, keep: simd<f32, 4>, dt: f32) {
+    let nothing = all4(0.0)
+    let here = at4(b, i) + at4(b, GROUND_AT + i)
+    let there = at4(b, i + next) + at4(b, GROUND_AT + i + next)
+    let sill = std.simd.f32x4.max(at4(b, GROUND_AT + i), at4(b, GROUND_AT + i + next))
+    let gate = std.simd.f32x4.max(std.simd.f32x4.max(here, there) - sill, nothing)
+    let q = (at4(b, flow + i) + gate * ((here - there + (at4(b, RISE + i) - at4(b, RISE + i + next)) * all4(STIFF)) * all4(PULL / CELL) + all4(lean)) * all4(dt)) * keep
+    let most = gate * all4(0.8)
+    std.simd.f32x4.store_slice(std.simd.f32x4.min(std.simd.f32x4.max(q, nothing - most), most), mut b, flow + i)
+}
+
+/// One step of the shallow water. No drop is lost: what leaves a cell enters its neighbour.
+pub fn wave(mut b: [f32], lean_x: f32, lean_z: f32, dt: f32) {
+    let keep = all4(std.f32.exp(-0.32 * dt))
+    let nothing = all4(0.0)
+    for z in 1..BAY - 1 {
+        let x: u64 = 0
+        while x + 4 < BAY {
+            let i = z * BAY + x
+            flow_on(mut b, RIGHT, i, 1, lean_x, keep, dt)
+            flow_on(mut b, FRONT, i, BAY, lean_z, keep, dt)
+            x += 4
+        }
+    }
+    // A cell cannot give more than it has.
+    let part = all4(dt / CELL)
+    for z in 1..BAY - 1 {
+        let x: u64 = 0
+        while x < BAY {
+            let i = z * BAY + x
+            let out = std.simd.f32x4.max(at4(b, RIGHT + i), nothing) - std.simd.f32x4.min(at4(b, RIGHT + i - 1), nothing)
+                + std.simd.f32x4.max(at4(b, FRONT + i), nothing) - std.simd.f32x4.min(at4(b, FRONT + i - BAY), nothing)
+            std.simd.f32x4.store_slice(std.simd.f32x4.min(at4(b, i) / (out * part + all4(0.0000001)), all4(1.0)), mut b, SPARE + i)
+            x += 4
+        }
+    }
+    for z in 1..BAY - 1 {
+        let x: u64 = 0
+        while x < BAY {
+            let i = z * BAY + x
+            for (flow, next) in [(RIGHT, 1u64), (FRONT, BAY)] {
+                let q = at4(b, flow + i)
+                let paid = std.simd.f32x4.max(q, nothing) * at4(b, SPARE + i) + std.simd.f32x4.min(q, nothing) * at4(b, SPARE + i + next)
+                std.simd.f32x4.store_slice(paid, mut b, flow + i)
+            }
+            x += 4
+        }
+    }
+    let fade = all4(std.f32.exp(-1.2 * dt))
+    for z in 1..BAY - 1 {
+        let x: u64 = 0
+        while x < BAY {
+            let i = z * BAY + x
+            let right = at4(b, RIGHT + i)
+            let front = at4(b, FRONT + i)
+            let come = at4(b, RIGHT + i - 1) - right + at4(b, FRONT + i - BAY) - front
+            let depth = std.simd.f32x4.max(at4(b, i) + come * part, nothing)
+            std.simd.f32x4.store_slice(come * all4(1.0 / CELL), mut b, RISE + i)
+            std.simd.f32x4.store_slice(depth, mut b, i)
+            // Fast water and water that piles up turn white.
+            let speed = (right * right + front * front) / (depth * depth + all4(0.0004))
+            let crash = std.simd.f32x4.max(come * all4(3.0) - all4(0.05), nothing) + std.simd.f32x4.max(speed - all4(0.10), nothing) * all4(5.0)
+            let foam = at4(b, FOAM + i) * fade + crash * all4(dt)
+            std.simd.f32x4.store_slice(std.simd.f32x4.min(foam, all4(1.0)), mut b, FOAM + i)
+            x += 4
+        }
+    }
+}
+
+/// The sea for one step: `push` is the jolt of the glass and `down` the way its liquid falls.
+/// Strong shaking rocks the bay to and fro until a wave goes over the quay.
+pub fn Sea.step(mut s: Sea, mut b: [f32], push: V3, down: V3, wind: V3, dt: f32) {
+    let jolt = std.f32.sqrt(push.dot(push))
+    s.anger = std.f32.min((s.anger + std.f32.min(jolt, 90.0) * 0.022 * dt) * std.f32.exp(-0.50 * dt), 1.0)
+    s.beat = if s.anger > 0.03 { s.beat + 2.6 * dt } else { 0.0 }
+    let swell = s.anger * s.anger * (3.0 - 2.0 * s.anger)
+    let lean_x = std.f32.clamp(-push.x * 0.030, -0.55, 0.55) + down.x * PULL * 0.30 + wind.x * 0.22
+    let lean_z = -0.92 * swell * std.f32.sin(s.beat) + down.z * PULL * 0.30 + wind.z * 0.22
+    // Waves run so fast that a whole step would skip cells, and even a calm bay would begin to shiver.
+    let parts = (dt / 0.0085 + 0.9).to_u32()
+    for _ in 0..parts { wave(mut b, lean_x, lean_z, dt / parts.to_f32()) }
+    s.turn = !s.turn
+    if s.turn { drain(mut b, dt * 2.0) }
+}
+
+/// Streets hold the water back and let it seep away, and the bay gets every drop of it again.
+fn drain(mut b: [f32], dt: f32) {
+    let slow = std.f32.exp(-1.1 * dt)
+    let gone: f32 = 0.0
+    let sea: f32 = 0.0
+    for i in BAY..SEA_CELLS - BAY {
+        let ground = b[GROUND_AT + i]
+        if ground < SEA - 0.01 { sea += 1.0 } else if b[i] > 0.0 {
+            // What piles up high against a wall falls back quickly.
+            let seep = std.f32.min(b[i], (0.0020 + 0.10 * b[i] + 5.0 * std.f32.max(b[i] - 0.055, 0.0)) * dt)
+            b[i] -= seep
+            gone += seep
+            b[RIGHT + i] *= slow
+            b[FRONT + i] *= slow
+        }
+    }
+    if gone > 0.0 {
+        let share = gone / sea
+        for i in BAY..SEA_CELLS - BAY { if b[GROUND_AT + i] < SEA - 0.01 { b[i] += share } }
+    }
+}
+
+/// The water for the picture, four numbers for every cell: height, depth, foam and nothing.
+pub fn bay_picture(b: [f32], mut out: [f32]) {
+    for z in 0..BAY {
+        for x in 0..BAY {
+            let i = z * BAY + x
+            let px = place(x)
+            let pz = place(z)
+            let far = std.f32.sqrt(px * px + pz * pz)
+            // Beyond the wall of the glass the edge goes on, so it has no steps.
+            let from = if far > 0.845 { bay_cell(px * 0.845 / far, pz * 0.845 / far) } else { i }
+            let depth = b[from]
+            out[i * 4] = if depth > 0.0012 || b[GROUND_AT + from] < SEA - 0.01 { depth + b[GROUND_AT + from] } else {
+                // The water goes on level under the shore; farther away it hides below the ground.
+                let near: f32 = SEA - 0.06
+                for k in [from - 1, from + 1, from - BAY, from + BAY] { if b[k] > 0.0012 { near = std.f32.max(near, b[k] + b[GROUND_AT + k]) } }
+                near
+            }
+            out[i * 4 + 1] = depth
+            out[i * 4 + 2] = b[FOAM + from]
+        }
+    }
+}
+
+/// Numbers in the spray: eight for each drop, namely place, size, speed and time left.
+pub const SPRAY: u64 = 1400 * 8
+
+/// Drops torn from breaking waves fly up and fall back.
+pub fn splash(mut drops: [f32], b: [f32], seed: u32, dt: f32) {
+    let n = seed.wrapping_mul(613)
+    let k: u64 = 0
+    while k + 8 <= drops.len() {
+        n = n.wrapping_add(3)
+        if drops[k + 7] > 0.0 {
+            drops[k + 5] -= 1.5 * dt
+            for a in 0..3u64 { drops[k + a] += drops[k + 4 + a] * dt }
+            drops[k + 7] -= dt
+            let ground = std.f32.max(water_level(b, bay_cell(drops[k], drops[k + 2])), SEA)
+            let far = drops[k] * drops[k] + drops[k + 1] * drops[k + 1] + drops[k + 2] * drops[k + 2]
+            if drops[k + 1] < ground || far > 0.90 { drops[k + 7] = 0.0 }
+        } else {
+            drops[k + 1] = -9.0
+            let x = hash(n) * 1.7 - 0.85
+            let z = hash(n + 1) * 1.5 - 0.65
+            let i = bay_cell(x, z)
+            if b[FOAM + i] > 0.55 && b[i] > 0.006 {
+                let u = b[RIGHT + i] / (b[i] + 0.01)
+                let w = b[FRONT + i] / (b[i] + 0.01)
+                if u * u + w * w > 0.06 {
+                    drops[k] = x
+                    drops[k + 1] = b[i] + b[GROUND_AT + i] + 0.004
+                    drops[k + 2] = z
+                    drops[k + 3] = hash(n + 2) * 0.75
+                    drops[k + 4] = u * 0.8 + 0.14 * (hash(n + 5) - 0.5)
+                    drops[k + 5] = 0.16 + 0.42 * hash(n + 7)
+                    drops[k + 6] = w * 0.8 + 0.14 * (hash(n + 9) - 0.5)
+                    drops[k + 7] = 1.6
+                }
+            }
+        }
+        k += 8
+    }
+}
+
+test "a calm bay stays flat while snow falls into it" {
+    let b: Vec<f32> = Vec.filled<f32>(BAY_SIZE, 0.0)
+    fill_bay(mut b, roofs(build_city().mesh))
+    let s = Sea.default()
+    let zero = v3(0.0, 0.0, 0.0)
+    for i in 0..1500u32 {
+        plop(mut b, bay_cell(hash(i) - 0.5, 0.45 + 0.2 * hash(i + 1)))
+        s.step(mut b, zero, v3(0.0, -1.0, 0.0), zero, if i % 2 == 0 { 0.0166 } else { 0.0333 })
+    }
+    let uneven: u32 = 0
+    for i in 0..SEA_CELLS { if b[GROUND_AT + i] < SEA - 0.01 && std.f32.abs(b[i] - DEEP) > 0.004 { uneven += 1 } }
+    assert uneven == 0
+}
+
+fn volume(b: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..SEA_CELLS { sum += b[i] }
+    sum
+}
+
+fn flooded(b: [f32]) -> u32 {
+    let n: u32 = 0
+    for i in 0..SEA_CELLS { if b[GROUND_AT + i] > SEA && b[i] > 0.004 { n += 1 } }
+    n
+}
+
+test "a strong shake floods the shore, the water goes back and none is lost" {
+    let b: Vec<f32> = Vec.filled<f32>(BAY_SIZE, 0.0)
+    fill_bay(mut b, roofs(build_city().mesh))
+    let before = volume(b)
+    let s = Sea.default()
+    let down = v3(0.0, -1.0, 0.0)
+    let zero = v3(0.0, 0.0, 0.0)
+    for _ in 0..120u32 { s.step(mut b, zero, down, zero, 0.0166) }
+    assert flooded(b) == 0
+    let most: u32 = 0
+    for i in 0..420u32 {
+        let push = if i < 130 { v3(70.0 * std.f32.sin(i.to_f32() * 0.3), 10.0, 0.0) } else { zero }
+        s.step(mut b, push, down, zero, 0.0166)
+        most = std.num.max(most, flooded(b))
+    }
+    assert most > 500
+    for _ in 0..1500u32 { s.step(mut b, zero, down, zero, 0.0166) }
+    assert flooded(b) < most / 8
+    assert std.f32.abs(volume(b) - before) < before * 0.01
+    for i in 0..SEA_CELLS { assert b[i] >= 0.0 && b[i] < 0.4 }
+}

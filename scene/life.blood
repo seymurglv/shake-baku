@@ -1,0 +1,212 @@
+namespace scene
+
+// What moves in the city: boats, people, gulls, flags and the great wheel. The vertex shader moves each by its material.
+
+/// Boats at anchor: place, heading, length and whether there is a sail. The last one is under way.
+const BOATS: [(f32, f32, f32, f32, bool); 7] = [
+    (-0.19, 0.375, 0.5, 0.060, true), (-0.33, 0.450, -0.3, 0.050, false), (0.055, 0.430, 0.15, 0.074, true), (0.25, 0.420, -0.7, 0.048, false),
+    (0.42, 0.440, 0.4, 0.062, true), (-0.02, 0.590, -0.2, 0.052, false), (0.20, 0.570, 0.3, 0.050, false),
+]
+
+/// Where the boats are built, x and z of each, for the shader that rocks them.
+pub fn moorings() -> [f32; 14] {
+    let out: [f32; 14] = [0.0; 14]
+    for i in 0..BOATS.len() {
+        out[i * 2] = BOATS[i].0
+        out[i * 2 + 1] = BOATS[i].1
+    }
+    out
+}
+
+/// The way of the boat that sails: a slow ellipse in front of the city. Answers its place and heading.
+pub fn cruise(time: f32) -> V3 {
+    let (s, c) = std.f32.sin_cos(time * 0.085 + 0.9)
+    v3(0.02 + 0.34 * c, std.f32.atan2(-0.075 * c, -0.34 * s), 0.585 + 0.075 * s)
+}
+
+/// Overwrites the material and the surface coordinates of everything built since `from`.
+fn Mesh.tag(mut m: Mesh, from: u32, material: f32, u: f32, v: f32) {
+    let k = from.to_u64() * STRIDE
+    while k < m.verts.len() {
+        m.verts[k + 9] = material
+        m.verts[k + 10] = u
+        m.verts[k + 11] = v
+        k += STRIDE
+    }
+}
+
+/// Half the width of a hull at `t`, from -1 at the stern to 1 at the bow.
+fn beam(t: f32) -> f32 { 0.145 * std.f32.sqrt(std.f32.max(0.0, 1.0 - std.f32.pow(std.f32.max(t, 0.0), 2.2))) * (1.0 - 0.20 * std.f32.max(-t, 0.0)) }
+
+fn boat(mut m: Mesh, x: f32, z: f32, angle: f32, long: f32, sail: bool) {
+    let site = Site { foot: v3(x, SEA, z), angle, size: long }
+    let hull = Paint { r: 0.82, g: 0.80, b: 0.78, material: PLAIN }
+    let wood = Paint { r: 0.40, g: 0.22, b: 0.10, material: PLAIN }
+    m.grid(20, 8, site.at(v3(0.0, 0.3, 0.0)), hull) { u, v =>
+        let t = u * 2.0 - 1.0
+        let (s, k) = std.f32.sin_cos((v - 0.5) * std.f32.PI)
+        site.at(v3(t * 0.5 * (0.86 + 0.14 * std.f32.abs(s)), 0.13 - 0.18 * k + 0.05 * std.f32.max(t, 0.0) * std.f32.abs(s), s * beam(t)))
+    }
+    m.grid(20, 1, site.at(v3(0.0, -2.0, 0.0)), wood) { u, v =>
+        let t = u * 2.0 - 1.0
+        site.at(v3(t * 0.5, 0.120 + 0.05 * std.f32.max(t, 0.0), (v * 2.0 - 1.0) * beam(t) * 0.96))
+    }
+    // A painted line along the hull.
+    for side in [-1.0f32, 1.0] {
+        for i in 0..8u32 {
+            let a = i.to_f32() / 8.0 * 1.9 - 1.0
+            let b = a + 0.2375
+            m.bar(site.at(v3(a * 0.498, 0.105 + 0.05 * std.f32.max(a, 0.0), side * beam(a))), site.at(v3(b * 0.498, 0.105 + 0.05 * std.f32.max(b, 0.0), side * beam(b))), 0.00035, wood)
+        }
+    }
+    let cabin = Paint { r: 0.75, g: 0.74, b: 0.72, material: WINDOWS }
+    m.block(site.at(v3(-0.10, 0.12, 0.0)), long * 0.36, long * 0.13, long * 0.17, angle, long * 0.09, cabin)
+    if sail {
+        let mast = site.at(v3(0.08, 0.12, 0.0))
+        let tip = site.at(v3(0.08, 1.35, 0.0))
+        m.bar(mast, tip, 0.0007, wood)
+        m.bar(site.at(v3(0.08, 0.32, 0.0)), site.at(v3(-0.45, 0.33, 0.03)), 0.0005, wood)
+        // Sails full of wind, and the ropes that hold the mast.
+        for (end, foot, top, belly) in [(v3(-0.44, 0.35, 0.03), v3(0.06, 0.35, 0.0), 1.30f32, 0.10f32), (v3(0.50, 0.21, -0.02), v3(0.12, 0.30, 0.0), 1.14, 0.07)] {
+            let head = v3(0.08, top, 0.0)
+            m.grid(7, 9, site.at(v3(0.0, 0.6, -4.0)), Paint { r: 0.95, g: 0.90, b: 0.82, material: SAIL, u: 1.0, v: 6.0 }) { u, v =>
+                let low = foot.add(end.sub(foot).scale(u))
+                let p = low.add(head.sub(low).scale(v))
+                site.at(p.add(v3(0.0, 0.0, belly * std.f32.sin(u * std.f32.PI) * std.f32.sin(std.f32.sqrt(v) * std.f32.PI))))
+            }
+        }
+        for end in [v3(0.49, 0.17, 0.0), v3(-0.48, 0.14, 0.0), v3(0.02, 0.13, 0.13), v3(0.02, 0.13, -0.13)] { m.bar(tip, site.at(end), 0.00022, hull) }
+    } else {
+        m.block(site.at(v3(-0.12, 0.25, 0.0)), long * 0.20, long * 0.09, long * 0.13, angle, long * 0.09, cabin)
+        m.bar(site.at(v3(-0.12, 0.34, 0.0)), site.at(v3(-0.12, 0.52, 0.0)), 0.0004, hull)
+    }
+    // Lights: white on the mast, red and green at the sides.
+    for (at, c) in [
+        (site.at(v3(if sail { 0.08 } else { -0.12 }, if sail { 1.35 } else { 0.52 }, 0.0)), v3(1.0, 0.82, 0.55)),
+        (site.at(v3(0.36, 0.17, 0.10)), v3(0.10, 0.80, 0.25)), (site.at(v3(0.36, 0.17, -0.10)), v3(1.0, 0.10, 0.06)),
+    ] { ball(mut m, at, 0.0013, Paint { r: c.x, g: c.y, b: c.z, material: LAMP }) }
+}
+
+/// Someone in a winter coat, `h` tall.
+fn person(mut m: Mesh, foot: V3, h: f32, coat: V3) {
+    let cloth = Paint { r: coat.x, g: coat.y, b: coat.z, material: PLAIN }
+    m.lathe(foot, 7, [(0.0, h * 0.10), (h * 0.08, h * 0.10), (h * 0.10, h * 0.17), (h * 0.55, h * 0.12), (h * 0.76, h * 0.14), (h * 0.82, 0.0)], cloth)
+    ball(mut m, foot.add(v3(0.0, h * 0.89, 0.0)), h * 0.095, Paint { r: 0.62, g: 0.42, b: 0.32, material: PLAIN })
+    ball(mut m, foot.add(v3(0.0, h * 0.94, -h * 0.01)), h * 0.10, cloth)
+}
+
+fn walkers(mut m: Mesh) {
+    for i in 0..26u32 {
+        let x = mix(-0.60, 0.60, hash(i * 9 + 400))
+        // Two lines of people that walk to meet each other, a few of them in pairs.
+        let line = 0.009 + 0.0045 * (i % 3).to_f32()
+        let from = m.count()
+        let tone = hash(i * 9 + 402)
+        let coat = if tone < 0.3 { v3(0.30, 0.05, 0.05) } else if tone < 0.6 { v3(0.05, 0.08, 0.16) } else if tone < 0.8 { v3(0.32, 0.22, 0.12) } else { v3(0.06, 0.05, 0.06) }
+        let foot = on_land(x, shore(x) - line)
+        person(mut m, foot, 0.0125 + 0.002 * hash(i * 9 + 401), coat)
+        if i % 4 == 0 { person(mut m, foot.add(v3(0.0045, 0.0, 0.001)), 0.0095, v3(0.40, 0.08, 0.10)) }
+        m.tag(from, WALKER, x, (if i % 2 == 0 { 1.0 } else { -1.0 }) * (0.006 + 0.004 * hash(i * 9 + 403)))
+    }
+}
+
+fn gulls(mut m: Mesh) {
+    for i in 0..6u32 {
+        let from = m.count()
+        let at = v3(0.0, 0.0, 0.0)
+        for side in [-1.0f32, 1.0] {
+            let feather = Paint { r: 0.80, g: 0.82, b: 0.86, material: GULL }
+            m.quad(at.add(v3(0.0, 0.0, 0.004)), at.add(v3(side * 0.008, 0.0, 0.003)), at.add(v3(side * 0.017, 0.0, -0.003)), at.add(v3(0.0, 0.0, -0.004)), v3(0.0, 1.0, 0.0), feather)
+        }
+        m.tag(from, GULL, i.to_f32() + 0.37, 0.0)
+    }
+}
+
+/// A flag on a tall pole; its cloth waves in the shader.
+fn flag(mut m: Mesh, foot: V3, h: f32, long: f32) {
+    m.lathe(foot, 8, [(0.0, 0.006), (0.004, 0.006), (0.004, 0.0016), (h, 0.0009)], Paint { r: 0.75, g: 0.74, b: 0.72, material: PLAIN })
+    ball(mut m, foot.add(v3(0.0, h, 0.0)), 0.0022, GILT)
+    m.grid(18, 8, foot.add(v3(0.0, h, -4.0)), Paint { r: 0.5, g: 0.5, b: 0.5, material: CLOTH }) { u, v =>
+        foot.add(v3(0.001 + u * long, h - 0.002 - long * 0.5 * (1.0 - v), 0.0))
+    }
+}
+
+/// The parts of the Baku Eye that turn: spokes and cabins.
+fn wheel_parts(mut m: Mesh) {
+    let site = Site { foot: v3(-0.618, SEA + QUAY, 0.375), angle: 0.35, size: 1.0 }
+    let r: f32 = 0.070
+    let hub = r + 0.020
+    for i in 0..20u32 {
+        let a = i.to_f32() / 20.0 * std.f32.TAU
+        let (s, k) = std.f32.sin_cos(a)
+        let from = m.count()
+        for z in [-0.005f32, 0.005] { m.bar(site.at(v3(0.0, hub, z * 0.5)), site.at(v3(k * r, hub + s * r, z)), 0.00035, Paint { r: 0.45, g: 0.42, b: 0.44, material: PLAIN }) }
+        m.tag(from, SPOKE, 0.0, 0.0)
+        let from = m.count()
+        let at = site.at(v3(k * r * 1.06, hub + s * r * 1.06 - 0.006, 0.0))
+        m.block(at, 0.0072, 0.0080, 0.0085, 0.35, 1.0, Paint { r: 0.90, g: 0.62, b: 0.30, material: LAMP })
+        m.block(at.add(v3(0.0, 0.0080, 0.0)), 0.0082, 0.0012, 0.0095, 0.35, 1.0, Paint { r: 0.5, g: 0.5, b: 0.5, material: LAMP })
+        m.tag(from, CABIN, a, 0.0)
+    }
+}
+
+/// Small things to find: a couple by the water, a cat at a door, a tea table with armudu glasses.
+fn secrets(mut m: Mesh) {
+    let p = on_land(-0.098, shore(-0.098) - 0.007)
+    person(mut m, p, 0.0140, v3(0.07, 0.08, 0.13))
+    person(mut m, p.add(v3(0.0042, 0.0, 0.0006)), 0.0128, v3(0.45, 0.06, 0.08))
+    // The table stands under the wall of the Old City, with a samovar and two glasses.
+    let table = on_land(-0.075, 0.190)
+    let wood = Paint { r: 0.22, g: 0.12, b: 0.07, material: PLAIN }
+    m.lathe(table, 10, [(0.0, 0.0030), (0.0006, 0.0008), (0.0058, 0.0008), (0.0060, 0.0062), (0.0066, 0.0062), (0.0066, 0.0)], wood)
+    m.lathe(table.add(v3(0.0, 0.0066, 0.0)), 10, [(0.0, 0.0010), (0.0008, 0.0018), (0.0030, 0.0020), (0.0038, 0.0010), (0.0046, 0.0)], GILT)
+    for x in [-0.0038f32, 0.0038] {
+        m.lathe(table.add(v3(x, 0.0066, 0.0016)), 8, [(0.0, 0.0011), (0.0004, 0.0006), (0.0010, 0.0008), (0.0016, 0.0005), (0.0022, 0.0009), (0.0022, 0.0)], Paint { r: 0.75, g: 0.22, b: 0.05, material: LAMP })
+        m.block(table.add(v3(x * 2.6, 0.0, 0.0)), 0.0034, 0.0034, 0.0034, 0.0, 1.0, wood)
+    }
+    let cat = on_land(0.071, 0.178)
+    let fur = Paint { r: 0.10, g: 0.07, b: 0.05, material: PLAIN }
+    m.lathe(cat, 8, [(0.0, 0.0018), (0.0012, 0.0021), (0.0032, 0.0012), (0.0036, 0.0)], fur)
+    ball(mut m, cat.add(v3(0.0, 0.0042, 0.0007)), 0.0012, fur)
+    for x in [-0.0007f32, 0.0007] { m.bar(cat.add(v3(x, 0.0050, 0.0007)), cat.add(v3(x * 1.3, 0.0060, 0.0007)), 0.0003, fur) }
+    m.bar(cat.add(v3(0.0018, 0.0004, 0.0)), cat.add(v3(0.0040, 0.0009, 0.0014)), 0.0004, fur)
+}
+
+/// Places of smoke over the roofs of the Old City: three chimneys, seven puffs each, and when each puff begins.
+pub fn chimneys(top: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for (x, z) in [(-0.055f32, 0.085f32), (0.075, 0.045), (0.02, 0.105)] {
+        let y = top[spot(x, z)] + 0.002
+        for i in 0..7u32 { for f in [x, y, z, i.to_f32() / 7.0] { out.push(f) } }
+    }
+    out
+}
+
+pub fn build_life() -> Mesh {
+    let m = Mesh.new()
+    for (x, z, angle, long, sail) in BOATS { boat(mut m, x, z, angle, long, sail) }
+    walkers(mut m)
+    gulls(mut m)
+    // The National Flag at the western end, and two small ones by the gate of the Old City.
+    flag(mut m, on_land(-0.505, 0.335), 0.150, 0.062)
+    for x in [0.012f32, 0.078] { flag(mut m, on_land(x, 0.188), 0.045, 0.018) }
+    wheel_parts(mut m)
+    secrets(mut m)
+    m
+}
+
+test "the boat that sails stays in the bay" {
+    for i in 0..400u32 {
+        let p = cruise(i.to_f32() * 0.5)
+        assert p.z > shore(p.x) + 0.06
+        assert p.x * p.x + p.z * p.z < 0.60
+    }
+}
+
+test "everything that moves starts inside the glass" {
+    let m = build_life()
+    for i in 0..m.count() {
+        let p = m.at(i)
+        assert p.dot(p) < 0.98
+    }
+}

@@ -1,0 +1,103 @@
+namespace scene
+
+@repr(C)
+@derive(Copy, Default)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+/// The zero vector stays zero, so a degenerate triangle never becomes NaN.
+pub fn V3.unit(a: V3) -> V3 {
+    let n = std.f32.sqrt(a.dot(a))
+    if n < 0.0000001 { a } else { a.scale(1.0 / n) }
+}
+
+/// Turns around the vertical axis.
+pub fn V3.turn(a: V3, angle: f32) -> V3 {
+    let (s, c) = std.f32.sin_cos(angle)
+    v3(a.x * c + a.z * s, a.y, a.z * c - a.x * s)
+}
+
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Matrices are column-major, as WebGL reads them.
+pub fn mat_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    for c in 0..4 {
+        for r in 0..4 {
+            let sum: f32 = 0.0
+            for k in 0..4 { sum += a[k * 4 + r] * b[c * 4 + k] }
+            out[c * 4 + r] = sum
+        }
+    }
+    out
+}
+
+pub fn perspective(fov: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
+    let f = 1.0 / std.f32.tan(fov * 0.5)
+    let d = 1.0 / (near - far)
+    [
+        f / aspect, 0.0, 0.0, 0.0,
+        0.0, f, 0.0, 0.0,
+        0.0, 0.0, (near + far) * d, -1.0,
+        0.0, 0.0, 2.0 * near * far * d, 0.0,
+    ]
+}
+
+pub fn look_at(eye: V3, target: V3) -> [f32; 16] {
+    let back = eye.sub(target).unit()
+    let right = v3(0.0, 1.0, 0.0).cross(back).unit()
+    let up = back.cross(right)
+    [
+        right.x, up.x, back.x, 0.0,
+        right.y, up.y, back.y, 0.0,
+        right.z, up.z, back.z, 0.0,
+        -right.dot(eye), -up.dot(eye), -back.dot(eye), 1.0,
+    ]
+}
+
+/// A repeatable random number from 0 to 1.
+@overflow(wrap)
+pub fn hash(n: u32) -> f32 {
+    let h: u32 = n * 747796405 + 2891336453
+    h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737
+    h = (h >> 22) ^ h
+    (h >> 8).to_f32() / 16777216.0
+}
+
+test "a turn by a right angle moves x to minus z" {
+    let p = v3(1.0, 2.0, 0.0).turn(std.f32.HALF_PI)
+    assert std.f32.abs(p.x) < 0.0001
+    assert p.y == 2.0
+    assert std.f32.abs(p.z + 1.0) < 0.0001
+}
+
+test "the camera sees its target in the middle" {
+    let m = mat_mul(perspective(0.5, 1.0, 1.0, 10.0), look_at(v3(0.0, 1.0, 5.0), v3(0.0, 0.0, 0.0)))
+    assert std.f32.abs(m[12]) < 0.0001
+    assert std.f32.abs(m[13]) < 0.0001
+    assert m[15] > 5.0
+}
+
+test "hash stays between 0 and 1" {
+    for i in 0..1000u32 {
+        let h = hash(i)
+        assert h >= 0.0 && h < 1.0
+    }
+}
